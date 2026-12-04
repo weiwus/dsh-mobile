@@ -11,7 +11,9 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.Call;
 import okhttp3.MediaType;
@@ -56,8 +58,8 @@ public final class Api {
     private final OkHttpClient streamClient;
     private final OkHttpClient probeClient;
 
-    /** 当前选中的地址下标；-1 表示还没连上。 */
-    private int activeIndex = -1;
+    /** 当前选中的地址下标；-1 表示还没连上。并行探测会跨线程写，故 volatile。 */
+    private volatile int activeIndex = -1;
 
     public Api(Context context) {
         this.prefs = new Prefs(context);
@@ -73,9 +75,10 @@ public final class Api {
                 .retryOnConnectionFailure(true)
                 .build();
         this.probeClient = new OkHttpClient.Builder()
-                .connectTimeout(1500, TimeUnit.MILLISECONDS)
-                .readTimeout(2500, TimeUnit.MILLISECONDS)
-                .callTimeout(4, TimeUnit.SECONDS)
+                // ZeroTier/Tailscale 冷启动握手可能超过 1.5 秒，给宽一点
+                .connectTimeout(2500, TimeUnit.MILLISECONDS)
+                .readTimeout(3500, TimeUnit.MILLISECONDS)
+                .callTimeout(6, TimeUnit.SECONDS)
                 .build();
     }
 
@@ -104,23 +107,45 @@ public final class Api {
     }
 
     /**
-     * 逐个探测候选地址，选第一个能回话的。阻塞，需要在子线程调用。
-     * 已经连上时会从当前地址开始试，避免每次从头发起无谓的超时。
+     * 探测所有候选地址，用最先回话的那个。阻塞，需要在子线程调用。
+     *
+     * 并行而不是逐个试：在外面时局域网地址要等到超时才轮到 ZeroTier，
+     * 串行会让"明明能连"变成"两个都连不上"。
      */
     public boolean connect() {
         if (endpoints.isEmpty()) {
             return false;
         }
-        int start = isConnected() ? activeIndex : 0;
-        for (int i = 0; i < endpoints.size(); i++) {
-            int index = (start + i) % endpoints.size();
-            if (probe(endpoints.get(index))) {
-                activeIndex = index;
-                return true;
-            }
+        final int size = endpoints.size();
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicInteger winner = new AtomicInteger(-1);
+
+        for (int i = 0; i < size; i++) {
+            final int index = i;
+            Thread thread = new Thread(() -> {
+                if (latch.getCount() == 0) {
+                    return;
+                }
+                if (probe(endpoints.get(index)) && winner.compareAndSet(-1, index)) {
+                    activeIndex = index;
+                    latch.countDown();
+                }
+            }, "dsh-probe-" + i);
+            thread.setDaemon(true);
+            thread.start();
         }
-        activeIndex = -1;
-        return false;
+
+        boolean connected;
+        try {
+            connected = latch.await(8, TimeUnit.SECONDS) && winner.get() >= 0;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            connected = false;
+        }
+        if (!connected) {
+            activeIndex = -1;
+        }
+        return connected;
     }
 
     private boolean probe(String endpoint) {

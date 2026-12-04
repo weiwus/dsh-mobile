@@ -147,7 +147,8 @@ public class SessionsActivity extends AppCompatActivity {
             int status = 0;
             try {
                 if (!api.isConnected() && !api.connect()) {
-                    error = "连不上电脑：试过 " + api.endpoints().size() + " 个地址";
+                    error = "连不上电脑：试过 " + api.endpoints().size()
+                            + " 个地址。确认手机与电脑在同一 Wi-Fi，或都连在同一虚拟网（ZeroTier/Tailscale）";
                 } else {
                     result = api.sessions();
                 }
