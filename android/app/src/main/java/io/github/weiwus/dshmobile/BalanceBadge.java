@@ -1,4 +1,4 @@
-package biz.zhengshi.dshmobile;
+package io.github.weiwus.dshmobile;
 
 import android.app.Activity;
 import android.graphics.Typeface;

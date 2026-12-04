@@ -1,4 +1,4 @@
-package biz.zhengshi.dshmobile;
+package io.github.weiwus.dshmobile;
 
 import android.content.Intent;
 import android.os.Bundle;
@@ -87,7 +87,7 @@ public class SessionsActivity extends AppCompatActivity {
             applyFilter();
         });
 
-        toolbar.setSubtitle(prefs.displayAddress());
+        toolbar.setSubtitle("正在连接…");
         toolbar.inflateMenu(R.menu.menu_sessions);
         toolbar.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == R.id.action_repair) {
@@ -146,7 +146,11 @@ public class SessionsActivity extends AppCompatActivity {
             String error = null;
             int status = 0;
             try {
-                result = api.sessions();
+                if (!api.isConnected() && !api.connect()) {
+                    error = "连不上电脑：试过 " + api.endpoints().size() + " 个地址";
+                } else {
+                    result = api.sessions();
+                }
             } catch (Api.Failure failure) {
                 error = failure.getMessage();
                 status = failure.status;
@@ -176,7 +180,7 @@ public class SessionsActivity extends AppCompatActivity {
                 allSessions.addAll(sessions);
                 renderChips();
                 applyFilter();
-                toolbar.setSubtitle(prefs.displayAddress() + " · 已同步 " + clock.format(new Date()));
+                toolbar.setSubtitle(api.activeAddress() + " · 已同步 " + clock.format(new Date()));
             });
         }, "dsh-sessions").start();
     }

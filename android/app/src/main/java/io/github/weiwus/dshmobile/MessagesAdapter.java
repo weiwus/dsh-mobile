@@ -1,4 +1,4 @@
-package biz.zhengshi.dshmobile;
+package io.github.weiwus.dshmobile;
 
 import android.content.Context;
 import android.view.Gravity;

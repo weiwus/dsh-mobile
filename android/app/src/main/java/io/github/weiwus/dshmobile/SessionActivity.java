@@ -1,4 +1,4 @@
-package biz.zhengshi.dshmobile;
+package io.github.weiwus.dshmobile;
 
 import android.os.Bundle;
 import android.os.Handler;
@@ -19,6 +19,7 @@ import com.google.android.material.button.MaterialButton;
 import org.json.JSONObject;
 
 import java.io.Closeable;
+import java.io.IOException;
 
 /** 单个会话：实时进度流 + 提交新指令。 */
 public class SessionActivity extends AppCompatActivity {
@@ -99,6 +100,9 @@ public class SessionActivity extends AppCompatActivity {
     private void loadInitial() {
         new Thread(() -> {
             try {
+                if (!api.isConnected() && !api.connect()) {
+                    throw new IOException("连不上电脑：所有地址都试过了");
+                }
                 Model.Snapshot snapshot = api.snapshot(sessionId);
                 main.post(() -> {
                     adapter.setAll(snapshot.messages);
@@ -158,9 +162,22 @@ public class SessionActivity extends AppCompatActivity {
     }
 
     private final Runnable reconnectTask = () -> {
-        if (!destroyed) {
-            startStream();
+        if (destroyed) {
+            return;
         }
+        new Thread(() -> {
+            boolean ok = api.isConnected() || api.connect();
+            main.post(() -> {
+                if (destroyed) {
+                    return;
+                }
+                if (ok) {
+                    startStream();
+                } else {
+                    scheduleReconnect();
+                }
+            });
+        }, "dsh-reconnect").start();
     };
 
     private void applyEvent(String event, JSONObject data) {

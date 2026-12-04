@@ -1,4 +1,4 @@
-package biz.zhengshi.dshmobile;
+package io.github.weiwus.dshmobile;
 
 import android.content.Intent;
 import android.os.Bundle;
@@ -12,6 +12,9 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textfield.TextInputEditText;
+
+import java.io.IOException;
+import java.util.List;
 
 /** 配对页：填电脑地址与配对码，测试通过后进入会话列表。 */
 public class PairActivity extends AppCompatActivity {
@@ -42,10 +45,18 @@ public class PairActivity extends AppCompatActivity {
         btnConnect = findViewById(R.id.btnConnect);
         tvStatus = findViewById(R.id.tvStatus);
 
-        if (!prefs.host().isEmpty()) {
-            etHost.setText(prefs.host());
+        java.util.List<String> saved = prefs.endpoints();
+        if (!saved.isEmpty()) {
+            StringBuilder joined = new StringBuilder();
+            for (String endpoint : saved) {
+                if (joined.length() > 0) {
+                    joined.append('\n');
+                }
+                joined.append(endpoint);
+            }
+            etHost.setText(joined.toString());
         }
-        etPort.setText(String.valueOf(prefs.port()));
+        etPort.setText(String.valueOf(BuildConfig.DEFAULT_PORT));
         if (!prefs.token().isEmpty()) {
             etToken.setText(prefs.token());
         }
@@ -77,39 +88,17 @@ public class PairActivity extends AppCompatActivity {
     }
 
     private void connect() {
-        String rawHost = text(etHost);
+        String rawAddresses = text(etHost);
         String rawPort = text(etPort);
         String token = text(etToken);
 
-        String host = Prefs.normalizeHost(rawHost);
-        int port = 0;
-        int colon = host.lastIndexOf(':');
-        if (colon > 0 && colon < host.length() - 1) {
-            try {
-                port = Integer.parseInt(host.substring(colon + 1));
-                host = host.substring(0, colon);
-            } catch (NumberFormatException ignored) {
-                port = 0;
-            }
-        }
-        if (port == 0) {
-            try {
-                port = Integer.parseInt(rawPort);
-            } catch (NumberFormatException ignored) {
-                port = BuildConfig.DEFAULT_PORT;
-            }
-        }
-
-        if (host.isEmpty()) {
-            showError("请填写电脑地址，例如 192.168.1.5");
+        final List<String> endpoints = Prefs.parse(rawAddresses, rawPort);
+        if (endpoints.isEmpty()) {
+            showError("请填写电脑地址，例如 192.168.1.5；可以填多个，每行一个");
             return;
         }
         if (token.isEmpty()) {
             showError("请填写配对码（电脑上桥接启动时会显示）");
-            return;
-        }
-        if (port <= 0 || port > 65535) {
-            showError("端口不对");
             return;
         }
 
@@ -117,21 +106,26 @@ public class PairActivity extends AppCompatActivity {
         btnConnect.setText("正在连接…");
         tvStatus.setVisibility(View.VISIBLE);
         tvStatus.setTextColor(getColor(R.color.text_secondary));
-        tvStatus.setText("正在连接 " + host + ":" + port + " …");
+        tvStatus.setText(endpoints.size() == 1
+                ? "正在连接 " + endpoints.get(0) + " …"
+                : "正在依次尝试 " + endpoints.size() + " 个地址…");
 
-        final String finalHost = host;
-        final int finalPort = port;
         final String finalToken = token;
 
         new Thread(() -> {
             Prefs candidate = new Prefs(this);
-            candidate.save(finalHost, finalPort, finalToken);
+            candidate.save(endpoints, finalToken);
             Api api = new Api(this);
             try {
+                if (!api.connect()) {
+                    throw new IOException("所有地址都连不上");
+                }
                 Model.Ping ping = api.ping();
+                final String address = api.activeAddress();
                 main.post(() -> {
                     Toast.makeText(this,
-                            "已连接 · " + (ping.machine.isEmpty() ? finalHost : ping.machine)
+                            "已连接 " + address
+                                    + " · " + (ping.machine.isEmpty() ? "" : ping.machine)
                                     + "（" + ping.sessions + " 个会话）",
                             Toast.LENGTH_SHORT).show();
                     openSessions();
@@ -141,8 +135,10 @@ public class PairActivity extends AppCompatActivity {
                 String message = e instanceof Api.Failure
                         ? e.getMessage()
                         : "连不上电脑：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                String tried = "已尝试：" + String.join("、", endpoints);
                 main.post(() -> {
-                    showError(message + "\n\n检查：手机和电脑在同一个 Wi-Fi；电脑上的桥接正在运行；配对码没抄错。");
+                    showError(message + "\n" + tried
+                            + "\n\n检查：手机和电脑在同一网络（或同一 ZeroTier 虚拟网）；电脑上的桥接正在运行；配对码没抄错。");
                     btnConnect.setEnabled(true);
                     btnConnect.setText(R.string.action_pair);
                 });

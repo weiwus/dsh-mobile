@@ -4,7 +4,7 @@
 
     <string name="pair_title">连接你的电脑</string>
     <string name="pair_subtitle">在电脑上启动 DSH 随行桥接后，填入它显示的地址与配对码。</string>
-    <string name="hint_host">电脑地址，例如 192.168.1.5</string>
+    <string name="hint_host">电脑地址（可填多个，每行一个）</string>
     <string name="hint_port">端口</string>
     <string name="hint_token">配对码</string>
     <string name="action_pair">连接</string>

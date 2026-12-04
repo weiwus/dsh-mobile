@@ -17,8 +17,10 @@ Authorization: Bearer <pairing.token>
 ## `GET /v1/ping`
 
 ```json
-{ "ok": true, "name": "dsh-mobile-bridge", "version": "1.1.0", "machine": "my-pc", "sessions": 19 }
+{ "ok": true, "name": "dsh-mobile-bridge", "version": "1.2.0", "machine": "my-pc", "sessions": 19 }
 ```
+
+手机端用它做**地址探测**：依次对每个候选地址发一次，第一个返回 `200` 的就是连通的。
 
 ## `GET /v1/sessions`
 

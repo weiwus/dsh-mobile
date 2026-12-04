@@ -48,8 +48,10 @@
                 android:id="@+id/etHost"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="textUri"
-                android:maxLines="1" />
+                android:gravity="top|start"
+                android:inputType="textMultiLine|textNoSuggestions"
+                android:maxLines="5"
+                android:minLines="2" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <LinearLayout

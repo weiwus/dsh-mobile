@@ -2,7 +2,7 @@
 
 在手机上看电脑上 DeepSeek Harness 的工作进展，并从手机给正在跑的会话发新指令。
 
-- 包名：`biz.zhengshi.dshmobile`
+- 包名：`io.github.weiwus.dshmobile`
 - 语言/技术：Java + XML 视图 + Material 3（与同目录其它 App 一致，不用 Kotlin/Compose）
 - 最低版本：Android 8.0（API 26），targetSdk 36
 

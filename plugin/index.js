@@ -17,7 +17,7 @@ export const name = 'mobile-bridge'
 export const inject = ['sessionController']
 
 const BRIDGE_NAME = 'dsh-mobile-bridge'
-const BRIDGE_VERSION = '1.1.0'
+const BRIDGE_VERSION = '1.2.0'
 const DEFAULTS = { host: '0.0.0.0', port: 8720, maxPortProbes: 20, heartbeatMs: 15000 }
 
 /* ── 家目录与配对信息 ───────────────────────────────────────────────── */
@@ -29,18 +29,29 @@ function dshHome() {
 
 const pairingFile = () => join(dshHome(), 'mobile-bridge', 'pairing.json')
 
-function lanAddress(fallbackHost) {
-  // 选一个非内部 IPv4，手机就是这个网段里的邻居
+/**
+ * 本机所有手机可能用得到的 IPv4：局域网、ZeroTier/Tailscale 这类虚拟网卡。
+ * 手机端会把它们当成一组候选地址，逐个尝试。
+ */
+function localAddresses(fallbackHost) {
+  const out = []
+  // 虚拟机/容器的宿主网卡手机连不到，报出来只会让手机多等几秒
+  const virtual = /vmware|virtualbox|vboxnet|hyper-v|vethernet|docker|wsl|loopback/i
   try {
-    for (const entries of Object.values(networkInterfaces())) {
+    for (const [name, entries] of Object.entries(networkInterfaces())) {
       for (const entry of entries ?? []) {
-        if (entry.family === 'IPv4' && !entry.internal) return entry.address
+        if (entry.family !== 'IPv4' || entry.internal) continue
+        if (virtual.test(name)) continue
+        const kind = /zerotier|tailscale|zt/i.test(name) ? 'vpn' : 'lan'
+        out.push({ addr: entry.address, kind, iface: name })
       }
     }
   } catch {
-    /* 读不到就退回绑定地址 */
+    /* 忽略 */
   }
-  return fallbackHost
+  if (out.length === 0) out.push({ addr: fallbackHost, kind: 'lan' })
+  // 局域网排在前面：同网段时延迟最低
+  return out.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'lan' ? -1 : 1))
 }
 
 /** 读或创建长期配对令牌。 */
@@ -382,11 +393,13 @@ async function startBridge(ctx, config, sessions) {
     server.on('clientError', (_error, socket) => socket.destroy())
 
     const port = await listenWithRetry(server, config, ctx)
-    const lan = lanAddress(config.host)
+    const addresses = localAddresses(config.host)
+    const lan = addresses[0].addr
     const info = {
       ...pairing,
       host: lan,
       port,
+      addresses,
       url: `dshmobile://pair?host=${encodeURIComponent(lan)}&port=${port}&token=${encodeURIComponent(pairing.token)}`,
       machine: hostname(),
       updatedAt: new Date().toISOString(),

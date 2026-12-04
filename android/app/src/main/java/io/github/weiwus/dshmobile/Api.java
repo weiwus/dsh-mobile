@@ -1,4 +1,4 @@
-package biz.zhengshi.dshmobile;
+package io.github.weiwus.dshmobile;
 
 import android.content.Context;
 
@@ -22,7 +22,12 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okio.BufferedSource;
 
-/** 电脑端桥接的 HTTP 客户端。所有方法都会阻塞，请在子线程调用。 */
+/**
+ * 电脑端桥接的 HTTP 客户端。所有方法都会阻塞，请在子线程调用。
+ *
+ * 手机可能同时存着局域网和 ZeroTier/VPN 两个地址：{@link #connect()} 会逐个探测，
+ * 选中第一个能回话的，后续请求都用它。
+ */
 public final class Api {
 
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
@@ -46,13 +51,19 @@ public final class Api {
     }
 
     private final Prefs prefs;
+    private final List<String> endpoints;
     private final OkHttpClient client;
     private final OkHttpClient streamClient;
+    private final OkHttpClient probeClient;
+
+    /** 当前选中的地址下标；-1 表示还没连上。 */
+    private int activeIndex = -1;
 
     public Api(Context context) {
         this.prefs = new Prefs(context);
+        this.endpoints = new ArrayList<>(prefs.endpoints());
         this.client = new OkHttpClient.Builder()
-                .connectTimeout(4, TimeUnit.SECONDS)
+                .connectTimeout(3, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
                 .build();
@@ -61,24 +72,81 @@ public final class Api {
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .retryOnConnectionFailure(true)
                 .build();
+        this.probeClient = new OkHttpClient.Builder()
+                .connectTimeout(1500, TimeUnit.MILLISECONDS)
+                .readTimeout(2500, TimeUnit.MILLISECONDS)
+                .callTimeout(4, TimeUnit.SECONDS)
+                .build();
     }
 
     public Prefs prefs() {
         return prefs;
     }
 
+    public List<String> endpoints() {
+        return endpoints;
+    }
+
+    public boolean isConnected() {
+        return activeIndex >= 0 && activeIndex < endpoints.size();
+    }
+
+    public String activeAddress() {
+        if (isConnected()) {
+            return endpoints.get(activeIndex);
+        }
+        return endpoints.isEmpty() ? "" : endpoints.get(0);
+    }
+
+    /** 标记当前地址不可用，下次请求前会重新挑一个。 */
+    public void disconnect() {
+        activeIndex = -1;
+    }
+
+    /**
+     * 逐个探测候选地址，选第一个能回话的。阻塞，需要在子线程调用。
+     * 已经连上时会从当前地址开始试，避免每次从头发起无谓的超时。
+     */
+    public boolean connect() {
+        if (endpoints.isEmpty()) {
+            return false;
+        }
+        int start = isConnected() ? activeIndex : 0;
+        for (int i = 0; i < endpoints.size(); i++) {
+            int index = (start + i) % endpoints.size();
+            if (probe(endpoints.get(index))) {
+                activeIndex = index;
+                return true;
+            }
+        }
+        activeIndex = -1;
+        return false;
+    }
+
+    private boolean probe(String endpoint) {
+        Request request = new Request.Builder()
+                .url("http://" + endpoint + "/v1/ping")
+                .header("Authorization", "Bearer " + prefs.token())
+                .build();
+        try (Response response = probeClient.newCall(request).execute()) {
+            return response.isSuccessful();
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     // ---------------- 接口 ----------------
 
     public Model.Ping ping() throws IOException, Failure {
-        return Model.Ping.from(exec(get("ping")));
+        return Model.Ping.from(execGet("ping"));
     }
 
     public Model.Balance balance() throws IOException, Failure {
-        return Model.Balance.from(exec(get("balance")));
+        return Model.Balance.from(execGet("balance"));
     }
 
     public List<Model.Session> sessions() throws IOException, Failure {
-        JSONObject root = exec(get("sessions"));
+        JSONObject root = execGet("sessions");
         JSONArray arr = root.optJSONArray("sessions");
         List<Model.Session> out = new ArrayList<>();
         if (arr != null) {
@@ -93,10 +161,13 @@ public final class Api {
     }
 
     public Model.Snapshot snapshot(String sessionId) throws IOException, Failure {
-        return Model.Snapshot.from(exec(get("sessions/" + encode(sessionId))));
+        return Model.Snapshot.from(execGet("sessions/" + encode(sessionId)));
     }
 
     public void prompt(String sessionId, String text) throws IOException, Failure {
+        if (!isConnected() && !connect()) {
+            throw new IOException("连不上电脑：所有地址都试过了");
+        }
         JSONObject body = new JSONObject();
         try {
             body.put("text", text);
@@ -104,7 +175,7 @@ public final class Api {
             // 不会发生：key 与值都是普通字符串
         }
         Request request = new Request.Builder()
-                .url(prefs.baseUrl() + "sessions/" + encode(sessionId) + "/prompt")
+                .url(baseUrl() + "sessions/" + encode(sessionId) + "/prompt")
                 .header("Authorization", "Bearer " + prefs.token())
                 .post(RequestBody.create(body.toString(), JSON))
                 .build();
@@ -113,7 +184,10 @@ public final class Api {
 
     /** 订阅实时进度；返回的对象用于断开。 */
     public Closeable stream(final String sessionId, final String cursor, final SseListener listener) {
-        final String url = prefs.baseUrl() + "sessions/" + encode(sessionId)
+        if (!isConnected()) {
+            connect();
+        }
+        final String url = baseUrl() + "sessions/" + encode(sessionId)
                 + "/stream?cursor=" + encode(cursor == null ? "" : cursor);
         final Request request = new Request.Builder()
                 .url(url)
@@ -167,6 +241,7 @@ public final class Api {
                 if (call.isCanceled() || Thread.currentThread().isInterrupted()) {
                     return;
                 }
+                disconnect();
                 listener.onError(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             }
         }, "dsh-sse");
@@ -181,13 +256,29 @@ public final class Api {
 
     // ---------------- 内部 ----------------
 
+    private String baseUrl() {
+        if (endpoints.isEmpty()) {
+            return "";
+        }
+        int index = isConnected() ? activeIndex : 0;
+        return "http://" + endpoints.get(index) + "/v1/";
+    }
+
     private Request get(String path) {
         return new Request.Builder()
-                .url(prefs.baseUrl() + path)
+                .url(baseUrl() + path)
                 .header("Authorization", "Bearer " + prefs.token())
                 .header("Accept", "application/json")
                 .get()
                 .build();
+    }
+
+    /** 先确保有可用地址，再发 GET。 */
+    private JSONObject execGet(String path) throws IOException, Failure {
+        if (!isConnected() && !connect()) {
+            throw new IOException("连不上电脑：所有地址都试过了");
+        }
+        return exec(get(path));
     }
 
     private JSONObject exec(Request request) throws IOException, Failure {
@@ -195,6 +286,10 @@ public final class Api {
             ResponseBody body = response.body();
             String text = body == null ? "" : body.string();
             if (!response.isSuccessful()) {
+                if (response.code() >= 500) {
+                    // 服务端问题通常不是地址问题，但地址换了也该重挑一次
+                    disconnect();
+                }
                 throw new Failure(response.code(), errorMessage(response.code(), text));
             }
             try {
@@ -202,6 +297,9 @@ public final class Api {
             } catch (JSONException e) {
                 throw new Failure(0, "电脑返回的内容无法解析");
             }
+        } catch (IOException e) {
+            disconnect();
+            throw e;
         }
     }
 
