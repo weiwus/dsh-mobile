@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DSH 随行</string>
+
+    <string name="pair_title">连接你的电脑</string>
+    <string name="pair_subtitle">在电脑上启动 DSH 随行桥接后，填入它显示的地址与配对码。</string>
+    <string name="hint_host">电脑地址，例如 192.168.1.5</string>
+    <string name="hint_port">端口</string>
+    <string name="hint_token">配对码</string>
+    <string name="action_pair">连接</string>
+    <string name="action_retest">重新测试</string>
+
+    <string name="sessions_title">工作进展</string>
+    <string name="sessions_empty">还没有会话</string>
+    <string name="action_repair">更换电脑</string>
+
+    <string name="session_input_hint">发一条新指令…</string>
+    <string name="action_send">发送</string>
+    <string name="session_loading">正在加载…</string>
+
+    <string name="status_running">运行中</string>
+    <string name="status_idle">空闲</string>
+    <string name="status_waiting">等待你确认</string>
+    <string name="status_error">出错</string>
+</resources>

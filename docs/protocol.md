@@ -1,0 +1,93 @@
+# HTTP 接口契约
+
+插件默认监听 `0.0.0.0:8720`，所有路径以 `/v1` 开头。这份契约是手机端与插件之间的唯一接口，
+两边版本必须同时升级。
+
+## 鉴权
+
+除 `/v1/ping` 外（同样需要令牌）所有请求都要带：
+
+```
+Authorization: Bearer <pairing.token>
+```
+
+令牌可由插件启动时生成的 `pairing.json` 读取。也接受 `?token=` 查询参数（为 SSE / EventSource
+这类无法自定义头的客户端保留）。令牌错误返回 `401`，且比较采用 `timingSafeEqual`。
+
+## `GET /v1/ping`
+
+```json
+{ "ok": true, "name": "dsh-mobile-bridge", "version": "1.1.0", "machine": "my-pc", "sessions": 19 }
+```
+
+## `GET /v1/sessions`
+
+```json
+{ "sessions": [ {
+    "id": "session-…",
+    "title": "整理 Android 端会话列表",
+    "workspace": "D:\\Dev\\android",
+    "workspaceTitle": "android",
+    "status": "running",
+    "preview": "",
+    "updatedAt": 1796205027131,
+    "pending": 0
+} ] }
+```
+
+- `status` ∈ `running` | `idle` | `waiting` | `error`
+- 只返回桌面端可见的会话：属于某个工作区、未归档、非空、非子代理
+
+## `GET /v1/sessions/{id}`
+
+```json
+{ "session": { "id": "…", "status": "running", "…": "…" },
+  "messages": [ { "role": "user", "text": "…", "at": 1796205027131 } ],
+  "cursor": "804" }
+```
+
+`messages[].role` ∈ `user` | `assistant` | `tool` | `status`。
+`tool` 行带 `tool`（工具名）与 `toolStatus`（参数摘要）。
+
+## `GET /v1/sessions/{id}/stream`
+
+`text/event-stream`，事件类型：
+
+| event | data |
+|---|---|
+| `status` | `{ session: { id, status, pending, … } }`，状态变化时才推 |
+| `append` | `{ message: { role, text, tool, toolStatus, at }, cursor }` |
+| `error` | `{ message }` |
+
+另有 15 秒一次的 `: ping` 注释行作为心跳。客户端断线应重连，并用 `cursor` 或重新拉快照补洞。
+
+## `POST /v1/sessions/{id}/prompt`
+
+```json
+{ "text": "继续，把签名配置也补上", "mode": "queue" }
+```
+
+`mode` 可选 `queue`（默认，排队）或 `steer`（插队）。返回：
+
+```json
+{ "ok": true, "accepted": true }
+```
+
+## `POST /v1/sessions/{id}/cancel`
+
+中断该会话当前轮次，需要会话有活的 Agent。
+
+## `GET /v1/balance`
+
+```json
+{ "ok": true, "currency": "CNY", "recharge": "10.26", "bonus": "0.00",
+  "total": "10.26", "fetchedAt": 1796205027131 }
+```
+
+未登录返回 `{"ok": false, "reason": "signed-out"}`。查询失败时 `ok` 为 false，**不会**返回 0 元。
+结果在插件侧缓存 30 秒。
+
+## 错误
+
+非 2xx 一律返回 `{ "ok": false, "error": "…" }`，`401` 表示令牌不对，`404` 表示路径或会话不存在，
+`500` 表示 Host 服务报错（`error` 里是原始信息）。

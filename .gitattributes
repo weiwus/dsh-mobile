@@ -1,0 +1,11 @@
+# 统一换行：仓库内一律 LF，Windows 批处理用 CRLF，避免贡献者提交整文件 diff
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 二进制
+*.jar binary
+*.png binary
+*.webp binary
+*.apk binary

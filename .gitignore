@@ -1,0 +1,27 @@
+# ---- Android / Gradle ----
+build/
+.gradle/
+captures/
+.cxx/
+local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+proguard-mapping.txt
+
+# ---- IDE ----
+.idea/
+*.iml
+.vscode/
+
+# ---- 本地产物与截图 ----
+dist/
+shots/
+_shots/
+_research/
+
+# ---- 系统垃圾 ----
+.DS_Store
+Thumbs.db
+*.log

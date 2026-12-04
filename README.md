@@ -1,0 +1,108 @@
+# DSH 随行 · DSH Mobile
+
+用手机看电脑上 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的工作进展，并直接从手机给它发新指令。
+
+> An Android companion for DeepSeek Harness: watch live agent progress and send follow-up
+> instructions from your phone, over your own LAN.
+
+```
+手机 App  ──HTTP + SSE──▶  电脑端插件  ──▶  ctx.sessionController
+(局域网)                    (DSH 进程内)      (GUI 自己用的会话服务)
+```
+
+<p>
+  <img src="docs/screenshots/sessions.png" width="320" alt="会话列表">
+  <img src="docs/screenshots/session.png" width="320" alt="实时进度">
+</p>
+
+> 截图为假数据（`tools/mock-server.js`）生成，不含真实账户信息。
+
+## 为什么需要电脑端插件
+
+DSH 的 Web GUI 只监听 `127.0.0.1`，手机本来就连不上；把它改绑局域网又会顺带把整个 GUI 与 `/api`
+暴露出去。所以这里单独开一条窄通道：**一个端口 + 一个令牌**，与 GUI 完全隔离，只暴露手机需要的几件事。
+
+插件跑在你正在用的那个 DSH 进程里，因此手机看到的就是同一批**活会话**，包括正在跑的那一轮。
+
+## 功能
+
+| 手机端 | 说明 |
+|---|---|
+| 会话列表 | 与桌面一致的可见性（按工作区归属、排除已归档与空会话），顶部可按工作区筛选，4 秒刷新 |
+| 实时进度 | 用户指令、助手输出、工具调用，SSE 推送，断线自动重连 |
+| 发送指令 | 输入框直接下达新指令，进入该会话的输入队列 |
+| 剩余额度 | 右上角显示电脑端账户的充值 + 赠送余额，长按看明细 |
+| 文字复制 | 长按选择消息文字，复制 / 分享 / 全选 |
+
+## 快速开始
+
+**1. 电脑端装插件**
+
+```powershell
+dsh plugin --profile desktop add <本仓库路径>/plugin
+```
+
+或在 DSH 的插件管理里添加本地目录。装好后立即生效，无需重启。
+
+插件会监听 `0.0.0.0:8720`（可改），并把配对信息写到
+`%USERPROFILE%\.dsh\mobile-bridge\pairing.json`：
+
+```json
+{
+  "host": "192.168.1.5", "port": 8720, "token": "……",
+  "url": "dshmobile://pair?host=192.168.1.5&port=8720&token=……"
+}
+```
+
+**2. 手机端装 APK**
+
+从 [Releases](../../releases) 下载最新 APK，同一局域网内填入上面的 地址 / 端口 / 配对码。
+也可以直接把 `url` 在手机上打开，App 会读取深链自动连接。
+
+**3. 连不上先看防火墙**
+
+```powershell
+netsh advfirewall firewall add rule name="DSH Mobile Bridge" dir=in action=allow protocol=TCP localport=8720
+```
+
+## 文档
+
+- [架构与信任边界](docs/architecture.md)
+- [HTTP 接口契约](docs/protocol.md)
+- [安全须知](docs/security.md)
+
+## 兼容性
+
+在 **DSH 0.2.2-rc.5** 上实测。插件调用的是 DSH 的内部 Host 服务 `ctx.sessionController`，
+不是公开 API——**DSH 升级后接口可能变，插件可能失效**。这是已知限制，不是 bug；升级 DSH 后
+请重跑一次 `tools/livetest.mjs` 确认。
+
+## 目录结构
+
+```
+android/    Android 客户端（Java + XML + Material 3，minSdk 26）
+plugin/     电脑端 DSH host 插件（纯 node: 内置模块，零第三方依赖）
+tools/      开发辅助：假 ctx 自测、真实实例联调、模拟桥接
+docs/       架构、协议、安全
+```
+
+## 开发
+
+```powershell
+# Android 构建（需要 JDK 21 与 Android SDK；sdk.dir 写在 android/local.properties）
+cd android
+./gradlew.bat assembleDebug
+
+# 插件：不接触 DSH 的完整自测（假 ctx 跑通全部路由与 SSE）
+node tools/selftest.mjs
+
+# 插件：对已安装的真实实例只读联调
+node tools/livetest.mjs
+```
+
+改代码后请升版本号：Android 改 `android/app/build.gradle` 的 `versionCode`/`versionName`，
+插件改 `plugin/package.json` 与 `plugin/index.js` 的 `BRIDGE_VERSION`。
+
+## 许可证
+
+[MIT](LICENSE)

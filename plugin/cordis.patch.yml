@@ -1,0 +1,8 @@
+- insert:
+    - id: mobile-bridge
+      name: dsh-mobile-bridge
+      config:
+        # 0.0.0.0 = 所有网卡（手机才能连）；只想暴露一个网段就换成该网卡的地址字面量
+        host: 0.0.0.0
+        port: 8720
+        maxPortProbes: 20

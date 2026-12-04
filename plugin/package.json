@@ -1,0 +1,21 @@
+{
+  "name": "dsh-mobile-bridge",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "把 DSH 会话与实时进度通过带令牌的局域网端口暴露给「DSH 随行」手机 App",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

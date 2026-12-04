@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#0B2545</color>
+    <color name="brand_dark">#08182B</color>
+    <color name="brand_light">#133A63</color>
+    <color name="accent">#C8A45C</color>
+    <color name="bg">#F5F6F8</color>
+    <color name="card">#FFFFFF</color>
+    <color name="text_primary">#0B1729</color>
+    <color name="text_secondary">#64748B</color>
+    <color name="text_muted">#94A3B8</color>
+    <color name="divider">#E5E7EB</color>
+    <color name="success">#16A34A</color>
+    <color name="warning">#D97706</color>
+    <color name="danger">#DC2626</color>
+    <color name="white">#FFFFFF</color>
+    <color name="bubble_user">#0B2545</color>
+    <color name="bubble_assistant">#FFFFFF</color>
+    <color name="tool_bg">#F1F3F6</color>
+</resources>
