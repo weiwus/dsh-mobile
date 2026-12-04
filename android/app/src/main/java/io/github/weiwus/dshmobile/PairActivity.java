@@ -108,20 +108,34 @@ public class PairActivity extends AppCompatActivity {
         tvStatus.setTextColor(getColor(R.color.text_secondary));
         tvStatus.setText(endpoints.size() == 1
                 ? "正在连接 " + endpoints.get(0) + " …"
-                : "正在依次尝试 " + endpoints.size() + " 个地址…");
+                : "正在同时探测 " + endpoints.size() + " 个地址…");
 
         final String finalToken = token;
 
         new Thread(() -> {
-            Prefs candidate = new Prefs(this);
-            candidate.save(endpoints, finalToken);
-            Api api = new Api(this);
+            // 先在内存里试，成功了才写配置——中途放弃不会影响原来的连接
+            Api api = new Api(this, endpoints, finalToken);
+            boolean connected = api.connect();
+            final String report = api.probeReport();
+
+            if (!connected) {
+                final boolean wrongToken = api.anyUnauthorized();
+                main.post(() -> {
+                    showError("连不上电脑\n\n" + report + "\n"
+                            + (wrongToken
+                            ? "有地址能连上，但配对码被拒绝：请重新核对电脑上的配对码。"
+                            : "检查：手机与电脑在同一 Wi-Fi，或都连在同一虚拟网（ZeroTier/Tailscale）；"
+                              + "电脑上的桥接是否在运行（端口是否被防火墙拦住）。"));
+                    btnConnect.setEnabled(true);
+                    btnConnect.setText(R.string.action_pair);
+                });
+                return;
+            }
+
             try {
-                if (!api.connect()) {
-                    throw new IOException("所有地址都连不上");
-                }
                 Model.Ping ping = api.ping();
                 final String address = api.activeAddress();
+                new Prefs(this).save(endpoints, finalToken);
                 main.post(() -> {
                     Toast.makeText(this,
                             "已连接 " + address
@@ -131,14 +145,11 @@ public class PairActivity extends AppCompatActivity {
                     openSessions();
                 });
             } catch (Exception e) {
-                candidate.clear();
                 String message = e instanceof Api.Failure
                         ? e.getMessage()
-                        : "连不上电脑：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
-                String tried = "已尝试：" + String.join("、", endpoints);
+                        : "连上了，但读取失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
                 main.post(() -> {
-                    showError(message + "\n" + tried
-                            + "\n\n检查：手机和电脑在同一网络（或同一 ZeroTier 虚拟网）；电脑上的桥接正在运行；配对码没抄错。");
+                    showError(message + "\n\n" + report);
                     btnConnect.setEnabled(true);
                     btnConnect.setText(R.string.action_pair);
                 });

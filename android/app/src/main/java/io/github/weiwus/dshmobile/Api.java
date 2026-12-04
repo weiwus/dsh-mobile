@@ -54,16 +54,27 @@ public final class Api {
 
     private final Prefs prefs;
     private final List<String> endpoints;
+    private final String token;
     private final OkHttpClient client;
     private final OkHttpClient streamClient;
     private final OkHttpClient probeClient;
+
+    /** 每个地址最近一次探测的结果，用来给用户一个能看懂的错误报告。 */
+    private final java.util.Map<String, String> probeResults =
+            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>());
 
     /** 当前选中的地址下标；-1 表示还没连上。并行探测会跨线程写，故 volatile。 */
     private volatile int activeIndex = -1;
 
     public Api(Context context) {
+        this(context, null, null);
+    }
+
+    /** 配对页用：先在内存里试一组地址和令牌，成功了才写配置。 */
+    public Api(Context context, List<String> endpoints, String token) {
         this.prefs = new Prefs(context);
-        this.endpoints = new ArrayList<>(prefs.endpoints());
+        this.endpoints = new ArrayList<>(endpoints != null ? endpoints : prefs.endpoints());
+        this.token = token != null ? token : prefs.token();
         this.client = new OkHttpClient.Builder()
                 .connectTimeout(3, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
@@ -116,47 +127,125 @@ public final class Api {
         if (endpoints.isEmpty()) {
             return false;
         }
+        probeResults.clear();
         final int size = endpoints.size();
-        final CountDownLatch latch = new CountDownLatch(1);
+        final CountDownLatch allDone = new CountDownLatch(size);
         final AtomicInteger winner = new AtomicInteger(-1);
 
         for (int i = 0; i < size; i++) {
             final int index = i;
             Thread thread = new Thread(() -> {
-                if (latch.getCount() == 0) {
-                    return;
-                }
-                if (probe(endpoints.get(index)) && winner.compareAndSet(-1, index)) {
-                    activeIndex = index;
-                    latch.countDown();
+                try {
+                    if (winner.get() >= 0) {
+                        return;
+                    }
+                    Probe probe = probe(endpoints.get(index));
+                    probeResults.put(endpoints.get(index), probe.detail);
+                    if (probe.reachable && winner.compareAndSet(-1, index)) {
+                        activeIndex = index;
+                    }
+                } finally {
+                    allDone.countDown();
                 }
             }, "dsh-probe-" + i);
             thread.setDaemon(true);
             thread.start();
         }
 
-        boolean connected;
+        // 有地址应答就立刻收工；全都没应答才等到全部超时
+        long deadline = System.currentTimeMillis() + 8000;
         try {
-            connected = latch.await(8, TimeUnit.SECONDS) && winner.get() >= 0;
+            while (winner.get() < 0 && allDone.getCount() > 0 && System.currentTimeMillis() < deadline) {
+                allDone.await(100, TimeUnit.MILLISECONDS);
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            connected = false;
         }
+
+        boolean connected = winner.get() >= 0;
         if (!connected) {
             activeIndex = -1;
+            for (String endpoint : endpoints) {
+                probeResults.putIfAbsent(endpoint, "没有回应");
+            }
         }
         return connected;
     }
 
-    private boolean probe(String endpoint) {
+    /** 一次探测的结论。reachable 为真表示网络能到（401 也算能到，只是没权限）。 */
+    private static final class Probe {
+        final boolean reachable;
+        final String detail;
+
+        Probe(boolean reachable, String detail) {
+            this.reachable = reachable;
+            this.detail = detail;
+        }
+    }
+
+    /** 逐个地址的探测结论，给用户看的诊断信息。 */
+    public String probeReport() {
+        if (endpoints.isEmpty()) {
+            return "还没有填写电脑地址";
+        }
+        StringBuilder report = new StringBuilder();
+        boolean skipped = false;
+        synchronized (probeResults) {
+            for (String endpoint : endpoints) {
+                String detail = probeResults.get(endpoint);
+                if (detail == null) {
+                    skipped = true;
+                    continue;
+                }
+                report.append(endpoint).append(" —— ").append(detail).append('\n');
+            }
+        }
+        if (skipped && isConnected()) {
+            report.append("（已由 ").append(activeAddress()).append(" 响应，其余地址未再探测）");
+        }
+        String text = report.toString().trim();
+        return text.isEmpty() ? "所有地址都没有回应" : text;
+    }
+
+    /** 有地址明确回了 401：说明网络通、配对码错。 */
+    public boolean anyUnauthorized() {
+        synchronized (probeResults) {
+            for (String detail : probeResults.values()) {
+                if (detail != null && detail.contains("401")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 探测一个地址：能通返回 reachable，否则给一句人话解释原因。 */
+    private Probe probe(String endpoint) {
         Request request = new Request.Builder()
                 .url("http://" + endpoint + "/v1/ping")
-                .header("Authorization", "Bearer " + prefs.token())
+                .header("Authorization", "Bearer " + token)
                 .build();
         try (Response response = probeClient.newCall(request).execute()) {
-            return response.isSuccessful();
+            if (response.isSuccessful()) {
+                return new Probe(true, "可用");
+            }
+            if (response.code() == 401) {
+                // 网络是通的，只是配对码不对：仍然选它，让上层的 ping 报出真实原因
+                return new Probe(true, "连上了，但配对码不对（HTTP 401）");
+            }
+            if (response.code() == 403) {
+                return new Probe(true, "连上了，但电脑拒绝访问（HTTP 403）");
+            }
+            return new Probe(false, "连上了，但电脑返回 HTTP " + response.code());
+        } catch (java.net.SocketTimeoutException e) {
+            return new Probe(false, "超时：不在同一网络，或被防火墙拦住");
+        } catch (java.net.UnknownHostException e) {
+            return new Probe(false, "地址无法解析");
+        } catch (java.net.ConnectException e) {
+            return new Probe(false, "拒绝连接：电脑没开桥接，或端口不对");
         } catch (IOException e) {
-            return false;
+            String message = e.getMessage();
+            return new Probe(false, message == null || message.isEmpty() ? e.getClass().getSimpleName() : message);
         }
     }
 
@@ -201,7 +290,7 @@ public final class Api {
         }
         Request request = new Request.Builder()
                 .url(baseUrl() + "sessions/" + encode(sessionId) + "/prompt")
-                .header("Authorization", "Bearer " + prefs.token())
+                .header("Authorization", "Bearer " + token)
                 .post(RequestBody.create(body.toString(), JSON))
                 .build();
         exec(request);
@@ -216,7 +305,7 @@ public final class Api {
                 + "/stream?cursor=" + encode(cursor == null ? "" : cursor);
         final Request request = new Request.Builder()
                 .url(url)
-                .header("Authorization", "Bearer " + prefs.token())
+                .header("Authorization", "Bearer " + token)
                 .header("Accept", "text/event-stream")
                 .header("Cache-Control", "no-cache")
                 .build();
@@ -292,7 +381,7 @@ public final class Api {
     private Request get(String path) {
         return new Request.Builder()
                 .url(baseUrl() + path)
-                .header("Authorization", "Bearer " + prefs.token())
+                .header("Authorization", "Bearer " + token)
                 .header("Accept", "application/json")
                 .get()
                 .build();

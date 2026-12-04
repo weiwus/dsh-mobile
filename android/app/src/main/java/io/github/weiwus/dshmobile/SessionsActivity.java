@@ -147,8 +147,9 @@ public class SessionsActivity extends AppCompatActivity {
             int status = 0;
             try {
                 if (!api.isConnected() && !api.connect()) {
-                    error = "连不上电脑：试过 " + api.endpoints().size()
-                            + " 个地址。确认手机与电脑在同一 Wi-Fi，或都连在同一虚拟网（ZeroTier/Tailscale）";
+                    error = "连不上电脑\n\n" + api.probeReport()
+                            + "\n\n检查：手机与电脑在同一 Wi-Fi，或都连在同一虚拟网（ZeroTier/Tailscale）；"
+                            + "电脑上的桥接是否在运行。";
                 } else {
                     result = api.sessions();
                 }
@@ -266,7 +267,7 @@ public class SessionsActivity extends AppCompatActivity {
     }
 
     private void repair() {
-        prefs.clear();
+        // 不在这里清空配置：只有配对成功才会覆盖，中途返回仍保留原来的连接
         Intent intent = new Intent(this, PairActivity.class);
         intent.putExtra("repair", true);
         startActivity(intent);
