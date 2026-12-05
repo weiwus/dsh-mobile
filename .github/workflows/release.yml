@@ -52,7 +52,16 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          set +e
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/build.log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # 把日志尾部写进注解：公开仓库里不用登录也能看到失败原因
+            tail -n 40 "$RUNNER_TEMP/build.log" | sed -e 's/%/%25/g' | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+          exit "$status"
 
       - name: 改名
         run: |
