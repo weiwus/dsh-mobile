@@ -4,6 +4,7 @@ build/
 captures/
 .cxx/
 local.properties
+keystore.properties
 *.apk
 *.aab
 *.keystore

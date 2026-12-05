@@ -2,6 +2,21 @@ plugins {
     id 'com.android.application'
 }
 
+// ---- 发布签名 ----
+// 本地：把路径与口令写进 android/keystore.properties（已被 .gitignore 忽略）
+// CI  ：由 GitHub Actions 通过环境变量传入并临时还原 keystore
+def signingProps = new Properties()
+def signingPropsFile = rootProject.file('keystore.properties')
+if (signingPropsFile.exists()) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+
+def keyStorePath = signingProps.getProperty('storeFile', System.getenv('DSH_KEYSTORE_FILE'))
+def keyStorePassword = signingProps.getProperty('storePassword', System.getenv('DSH_KEYSTORE_PASSWORD'))
+def keyAliasName = signingProps.getProperty('keyAlias', System.getenv('DSH_KEY_ALIAS') ?: 'dsh-mobile')
+def keyPasswordValue = signingProps.getProperty('keyPassword', System.getenv('DSH_KEY_PASSWORD'))
+def hasReleaseKey = keyStorePath && keyStorePassword && keyPasswordValue && new File(keyStorePath).exists()
+
 android {
     namespace 'io.github.weiwus.dshmobile'
     compileSdk 36
@@ -17,8 +32,23 @@ android {
         buildConfigField "int", "DEFAULT_PORT", "8720"
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile new File(keyStorePath)
+                storePassword keyStorePassword
+                keyAlias keyAliasName
+                keyPassword keyPasswordValue
+            }
+        }
+    }
+
     buildTypes {
         release {
+            // 没有可用密钥时保持未签名（本地 assembleRelease 仍可跑，CI 里一定有）
+            if (hasReleaseKey) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -32,6 +62,12 @@ android {
 
     buildFeatures {
         buildConfig true
+    }
+
+    lint {
+        // 发布构建不跑 lintVital：它要额外下载 lint 工具，常因网络失败而中断打包。
+        // 需要静态检查时单独跑 ./gradlew lint
+        checkReleaseBuilds false
     }
 }
 
