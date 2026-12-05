@@ -28,7 +28,15 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - uses: android-actions/setup-android@v3
+      # ubuntu 镜像自带 Android SDK；不引入额外 action，少一个失败点
+      - name: 准备 Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMANAGER=$(find "$ANDROID_HOME" -name sdkmanager -type f 2>/dev/null | head -n1)
+          echo "sdkmanager=$SDKMANAGER"
+          test -n "$SDKMANAGER" || { echo "::error::runner 上没有 sdkmanager"; exit 1; }
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: 还原发布密钥
         run: |
