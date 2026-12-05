@@ -59,13 +59,14 @@ jobs:
           version=$(grep -oP 'versionName "\K[^"]+' android/app/build.gradle)
           src=android/app/build/outputs/apk/release/app-release.apk
           test -f "$src" || { echo "::error::没有找到 release APK"; exit 1; }
-          cp "$src" "DSH随行-v${version}.apk"
-          ls -lh "DSH随行-v${version}.apk"
+          # Release 资产名保持 ASCII：action-gh-release 会把非 ASCII 字符替换成 "."
+          cp "$src" "dsh-mobile-v${version}.apk"
+          ls -lh "dsh-mobile-v${version}.apk"
 
       - name: 发布
         uses: softprops/action-gh-release@v2
         with:
-          files: DSH随行-*.apk
+          files: dsh-mobile-v*.apk
           generate_release_notes: true
           body: |
             Android 安装包：下载下面的 APK 直接安装。
