@@ -88,7 +88,7 @@ public class SessionsActivity extends AppCompatActivity {
             applyFilter();
         });
 
-        toolbar.setSubtitle("正在连接…");
+        toolbar.setSubtitle(computerName());
         toolbar.inflateMenu(R.menu.menu_sessions);
         toolbar.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
@@ -96,12 +96,12 @@ public class SessionsActivity extends AppCompatActivity {
                 showNewSessionDialog();
                 return true;
             }
-            if (id == R.id.action_about) {
-                showAbout();
+            if (id == R.id.action_switch) {
+                showComputerChooser();
                 return true;
             }
-            if (id == R.id.action_repair) {
-                repair();
+            if (id == R.id.action_about) {
+                showAbout();
                 return true;
             }
             return false;
@@ -192,7 +192,7 @@ public class SessionsActivity extends AppCompatActivity {
                 allSessions.addAll(sessions);
                 renderChips();
                 applyFilter();
-                toolbar.setSubtitle(api.activeAddress() + " · 已同步 " + clock.format(new Date()));
+                toolbar.setSubtitle(computerName() + " · 已同步 " + clock.format(new Date()));
             });
         }, "dsh-sessions").start();
     }
@@ -358,11 +358,76 @@ public class SessionsActivity extends AppCompatActivity {
         }, "dsh-about").start();
     }
 
-    private void repair() {
-        // 不在这里清空配置：只有配对成功才会覆盖，中途返回仍保留原来的连接
+    /** 切换电脑：列出所有已配对的电脑，并可添加、编辑、删除。 */
+    private void showComputerChooser() {
+        final List<Computer> computers = prefs.computers();
+        if (computers.isEmpty()) {
+            openPairing(false);
+            return;
+        }
+        final int active = Math.min(prefs.activeIndex(), computers.size() - 1);
+        List<String> labels = new ArrayList<>();
+        for (int i = 0; i < computers.size(); i++) {
+            Computer computer = computers.get(i);
+            String mark = i == active ? "✓ " : "    ";
+            String address = computer.endpoints.isEmpty() ? "" : computer.endpoints.get(0);
+            labels.add(mark + computer.displayName() + "  ·  " + address);
+        }
+        final int addIndex = labels.size();
+        labels.add("＋ 添加电脑…");
+        final int editIndex = labels.size();
+        labels.add("编辑当前电脑…");
+        final int deleteIndex = labels.size();
+        labels.add("删除当前电脑…");
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.action_switch_computer)
+                .setItems(labels.toArray(new CharSequence[0]), (dialog, which) -> {
+                    if (which < computers.size()) {
+                        if (which != active) {
+                            prefs.setActive(which);
+                            recreate();
+                        }
+                    } else if (which == addIndex) {
+                        openPairing(false);
+                    } else if (which == editIndex) {
+                        openPairing(true);
+                    } else if (which == deleteIndex) {
+                        confirmRemove(active, computers.get(active));
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void confirmRemove(int index, Computer computer) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除「" + computer.displayName() + "」？")
+                .setMessage("只删除手机上的配对信息，电脑本身不受影响。")
+                .setPositiveButton("删除", (dialog, which) -> {
+                    prefs.removeAt(index);
+                    recreate();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 打开配对页：editActive 为真时编辑当前电脑，否则添加一台新的。 */
+    private void openPairing(boolean editActive) {
         Intent intent = new Intent(this, PairActivity.class);
-        intent.putExtra("repair", true);
+        intent.putExtra("repair", editActive);
+        intent.putExtra("add", !editActive);
         startActivity(intent);
         finish();
+    }
+
+    private void repair() {
+        // 不在这里清空配置：只有配对成功才会覆盖，中途返回仍保留原来的连接
+        openPairing(true);
+    }
+
+    private String computerName() {
+        Computer computer = prefs.active();
+        return computer == null ? "" : computer.displayName();
     }
 }

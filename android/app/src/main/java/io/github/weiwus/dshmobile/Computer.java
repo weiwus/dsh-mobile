@@ -1,0 +1,63 @@
+package io.github.weiwus.dshmobile;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** 一台被配对的电脑：名称 + 一组候选地址 + 配对码。 */
+public final class Computer {
+
+    public String name = "";
+    public List<String> endpoints = new ArrayList<>();
+    public String token = "";
+
+    public static Computer create(String name, List<String> endpoints, String token) {
+        Computer computer = new Computer();
+        computer.name = name == null ? "" : name.trim();
+        computer.endpoints = new ArrayList<>(endpoints);
+        computer.token = token == null ? "" : token.trim();
+        return computer;
+    }
+
+    public String displayName() {
+        if (!name.isEmpty()) {
+            return name;
+        }
+        return endpoints.isEmpty() ? "未命名电脑" : endpoints.get(0);
+    }
+
+    public JSONObject toJson() {
+        JSONObject object = new JSONObject();
+        try {
+            object.put("name", name);
+            object.put("token", token);
+            JSONArray array = new JSONArray();
+            for (String endpoint : endpoints) {
+                array.put(endpoint);
+            }
+            object.put("endpoints", array);
+        } catch (JSONException ignored) {
+            // 都是普通字符串，不会发生
+        }
+        return object;
+    }
+
+    public static Computer fromJson(JSONObject object) {
+        Computer computer = new Computer();
+        computer.name = object.optString("name", "");
+        computer.token = object.optString("token", "");
+        JSONArray array = object.optJSONArray("endpoints");
+        if (array != null) {
+            for (int i = 0; i < array.length(); i++) {
+                String endpoint = array.optString(i, "").trim();
+                if (!endpoint.isEmpty()) {
+                    computer.endpoints.add(endpoint);
+                }
+            }
+        }
+        return computer;
+    }
+}

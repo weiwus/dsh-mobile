@@ -25,8 +25,8 @@ android {
         applicationId "io.github.weiwus.dshmobile"
         minSdk 26
         targetSdk 36
-        versionCode 9
-        versionName "1.5.0"
+        versionCode 10
+        versionName "1.6.0"
 
         // 电脑端桥接的默认端口；地址在配对页填写
         buildConfigField "int", "DEFAULT_PORT", "8720"

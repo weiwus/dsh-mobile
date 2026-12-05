@@ -6,10 +6,16 @@ import android.content.SharedPreferences;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 手机端保存的桥接连接信息：一组候选地址 + 一个配对令牌。 */
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** 本地存储：一组已配对的电脑，以及当前选中的那台。 */
 public final class Prefs {
 
     private static final String FILE = "dsh";
+    private static final String KEY_COMPUTERS = "computers";
+    private static final String KEY_ACTIVE = "activeComputer";
 
     private final SharedPreferences sp;
 
@@ -17,51 +23,151 @@ public final class Prefs {
         this.sp = context.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
-    public String token() {
-        return sp.getString("token", "");
-    }
-
-    /** 候选地址，形如 192.168.1.5:8720，按填写顺序尝试。 */
-    public List<String> endpoints() {
-        List<String> out = new ArrayList<>();
-        String raw = sp.getString("endpoints", "");
-        if (!raw.isEmpty()) {
-            for (String item : raw.split("\n")) {
-                String trimmed = item.trim();
-                if (!trimmed.isEmpty()) {
-                    out.add(trimmed);
+    /** 所有已配对的电脑；首次调用会迁移旧版本只存单台电脑的数据。 */
+    public List<Computer> computers() {
+        String raw = sp.getString(KEY_COMPUTERS, "");
+        if (raw.isEmpty()) {
+            return migrateLegacy();
+        }
+        List<Computer> out = new ArrayList<>();
+        try {
+            JSONArray array = new JSONArray(raw);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject item = array.optJSONObject(i);
+                if (item != null) {
+                    Computer computer = Computer.fromJson(item);
+                    if (!computer.endpoints.isEmpty()) {
+                        out.add(computer);
+                    }
                 }
             }
-            return out;
-        }
-        // 兼容更早的只存 host + port 的版本
-        String host = sp.getString("host", "");
-        if (!host.isEmpty()) {
-            out.add(host + ":" + sp.getInt("port", BuildConfig.DEFAULT_PORT));
+        } catch (JSONException ignored) {
+            // 存储损坏：当作没有配对
         }
         return out;
     }
 
-    public boolean paired() {
-        return !endpoints().isEmpty() && !token().isEmpty();
+    /** 旧版本只存 host/port + token，升级后变成一台名为“电脑”的记录。 */
+    private List<Computer> migrateLegacy() {
+        List<String> endpoints = new ArrayList<>();
+        String legacy = sp.getString("endpoints", "");
+        if (!legacy.isEmpty()) {
+            for (String item : legacy.split("\n")) {
+                String trimmed = item.trim();
+                if (!trimmed.isEmpty()) {
+                    endpoints.add(trimmed);
+                }
+            }
+        } else {
+            String host = sp.getString("host", "");
+            if (!host.isEmpty()) {
+                endpoints.add(host + ":" + sp.getInt("port", BuildConfig.DEFAULT_PORT));
+            }
+        }
+        String token = sp.getString("token", "");
+        List<Computer> out = new ArrayList<>();
+        if (!endpoints.isEmpty() && !token.isEmpty()) {
+            Computer computer = Computer.create("电脑", endpoints, token);
+            out.add(computer);
+            writeAll(out, 0);
+        }
+        return out;
     }
 
-    public void save(List<String> endpoints, String token) {
-        StringBuilder joined = new StringBuilder();
-        for (String endpoint : endpoints) {
-            if (joined.length() > 0) {
-                joined.append('\n');
+    public int activeIndex() {
+        int index = sp.getInt(KEY_ACTIVE, 0);
+        return Math.max(0, index);
+    }
+
+    public Computer active() {
+        List<Computer> all = computers();
+        if (all.isEmpty()) {
+            return null;
+        }
+        int index = Math.min(activeIndex(), all.size() - 1);
+        return all.get(index);
+    }
+
+    public void setActive(int index) {
+        sp.edit().putInt(KEY_ACTIVE, Math.max(0, index)).apply();
+    }
+
+    /** 写入一台电脑；同名同地址视为同一台（更新），返回它在列表里的下标。 */
+    public int upsert(Computer computer) {
+        List<Computer> all = computers();
+        int existing = -1;
+        for (int i = 0; i < all.size(); i++) {
+            Computer item = all.get(i);
+            if (!computer.name.isEmpty() && computer.name.equals(item.name)) {
+                existing = i;
+                break;
             }
-            joined.append(endpoint);
+            if (item.endpoints.equals(computer.endpoints)) {
+                existing = i;
+                break;
+            }
+        }
+        if (existing >= 0) {
+            all.set(existing, computer);
+        } else {
+            all.add(computer);
+            existing = all.size() - 1;
+        }
+        writeAll(all, existing);
+        return existing;
+    }
+
+    /** 用当前这台电脑的配置覆盖它自己（编辑地址/配对码）。 */
+    public void updateActive(Computer computer) {
+        List<Computer> all = computers();
+        if (all.isEmpty()) {
+            upsert(computer);
+            return;
+        }
+        int index = Math.min(activeIndex(), all.size() - 1);
+        all.set(index, computer);
+        writeAll(all, index);
+    }
+
+    public void removeAt(int index) {
+        List<Computer> all = computers();
+        if (index < 0 || index >= all.size()) {
+            return;
+        }
+        all.remove(index);
+        int next = Math.min(Math.max(0, index - 1), Math.max(0, all.size() - 1));
+        writeAll(all, next);
+    }
+
+    private void writeAll(List<Computer> computers, int activeIndex) {
+        JSONArray array = new JSONArray();
+        for (Computer computer : computers) {
+            array.put(computer.toJson());
         }
         sp.edit()
-                .putString("endpoints", joined.toString())
-                .putString("token", token == null ? "" : token.trim())
+                .putString(KEY_COMPUTERS, array.toString())
+                .putInt(KEY_ACTIVE, Math.max(0, activeIndex))
                 .apply();
     }
 
+    public boolean paired() {
+        return !computers().isEmpty();
+    }
+
+    // ---- 供 Api 使用：当前这台电脑 ----
+
+    public List<String> endpoints() {
+        Computer computer = active();
+        return computer == null ? new ArrayList<>() : new ArrayList<>(computer.endpoints);
+    }
+
+    public String token() {
+        Computer computer = active();
+        return computer == null ? "" : computer.token;
+    }
+
     public void clear() {
-        sp.edit().clear().apply();
+        sp.edit().remove(KEY_COMPUTERS).remove(KEY_ACTIVE).apply();
     }
 
     /** 解析用户输入：每行一个，也接受逗号/空格/分号分隔；可写成 host 或 host:port。 */

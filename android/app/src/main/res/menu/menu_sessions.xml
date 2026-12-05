@@ -7,11 +7,11 @@
         android:title="@string/action_new_session"
         app:showAsAction="ifRoom" />
     <item
-        android:id="@+id/action_about"
-        android:title="@string/action_about"
+        android:id="@+id/action_switch"
+        android:title="@string/action_switch_computer"
         app:showAsAction="never" />
     <item
-        android:id="@+id/action_repair"
-        android:title="@string/action_repair"
+        android:id="@+id/action_about"
+        android:title="@string/action_about"
         app:showAsAction="never" />
 </menu>

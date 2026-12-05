@@ -19,11 +19,17 @@ import java.util.List;
 /** 配对页：填电脑地址与配对码，测试通过后进入会话列表。 */
 public class PairActivity extends AppCompatActivity {
 
+    private static final String EXTRA_REPAIR = "repair";
+    private static final String EXTRA_ADD = "add";
+
+    private TextInputEditText etName;
     private TextInputEditText etHost;
     private TextInputEditText etPort;
     private TextInputEditText etToken;
     private MaterialButton btnConnect;
     private TextView tvStatus;
+
+    private boolean editingActive;
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -33,12 +39,15 @@ public class PairActivity extends AppCompatActivity {
 
         Prefs prefs = new Prefs(this);
         boolean deepLink = isPairLink(getIntent().getData());
-        if (prefs.paired() && !deepLink && !getIntent().getBooleanExtra("repair", false)) {
+        editingActive = getIntent().getBooleanExtra(EXTRA_REPAIR, false);
+        boolean adding = getIntent().getBooleanExtra(EXTRA_ADD, false);
+        if (prefs.paired() && !deepLink && !editingActive && !adding) {
             openSessions();
             return;
         }
 
         setContentView(R.layout.activity_pair);
+        etName = findViewById(R.id.etName);
         etHost = findViewById(R.id.etHost);
         etPort = findViewById(R.id.etPort);
         etToken = findViewById(R.id.etToken);
@@ -47,21 +56,22 @@ public class PairActivity extends AppCompatActivity {
         TextView tvVersion = findViewById(R.id.tvVersion);
         tvVersion.setText("DSH 随行 v" + BuildConfig.VERSION_NAME + "（build " + BuildConfig.VERSION_CODE + "）");
 
-        java.util.List<String> saved = prefs.endpoints();
-        if (!saved.isEmpty()) {
-            StringBuilder joined = new StringBuilder();
-            for (String endpoint : saved) {
-                if (joined.length() > 0) {
-                    joined.append('\n');
+        if (editingActive) {
+            Computer current = prefs.active();
+            if (current != null) {
+                etName.setText(current.name);
+                StringBuilder joined = new StringBuilder();
+                for (String endpoint : current.endpoints) {
+                    if (joined.length() > 0) {
+                        joined.append('\n');
+                    }
+                    joined.append(endpoint);
                 }
-                joined.append(endpoint);
+                etHost.setText(joined.toString());
+                etToken.setText(current.token);
             }
-            etHost.setText(joined.toString());
         }
         etPort.setText(String.valueOf(BuildConfig.DEFAULT_PORT));
-        if (!prefs.token().isEmpty()) {
-            etToken.setText(prefs.token());
-        }
 
         btnConnect.setOnClickListener(v -> connect());
 
@@ -90,6 +100,7 @@ public class PairActivity extends AppCompatActivity {
     }
 
     private void connect() {
+        final String typedName = text(etName);
         String rawAddresses = text(etHost);
         String rawPort = text(etPort);
         String token = text(etToken);
@@ -137,11 +148,19 @@ public class PairActivity extends AppCompatActivity {
             try {
                 Model.Ping ping = api.ping();
                 final String address = api.activeAddress();
-                new Prefs(this).save(endpoints, finalToken);
+                String name = typedName.isEmpty()
+                        ? (ping.machine.isEmpty() ? endpoints.get(0) : ping.machine)
+                        : typedName;
+                Computer computer = Computer.create(name, endpoints, finalToken);
+                Prefs store = new Prefs(this);
+                if (editingActive) {
+                    store.updateActive(computer);
+                } else {
+                    store.upsert(computer);
+                }
                 main.post(() -> {
                     Toast.makeText(this,
-                            "已连接 " + address
-                                    + " · " + (ping.machine.isEmpty() ? "" : ping.machine)
+                            "已添加「" + name + "」· " + address
                                     + "（" + ping.sessions + " 个会话）",
                             Toast.LENGTH_SHORT).show();
                     openSessions();

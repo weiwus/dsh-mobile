@@ -4,6 +4,7 @@
 
     <string name="pair_title">连接你的电脑</string>
     <string name="pair_subtitle">在电脑上启动 DSH 随行桥接后，填入它显示的地址与配对码。</string>
+    <string name="hint_computer_name">电脑名称（可留空，默认用主机名）</string>
     <string name="hint_host">电脑地址（可填多个，每行一个）</string>
     <string name="hint_port">端口</string>
     <string name="hint_token">配对码</string>
@@ -13,6 +14,7 @@
     <string name="sessions_title">工作进展</string>
     <string name="sessions_empty">还没有会话</string>
     <string name="action_new_session">新建会话</string>
+    <string name="action_switch_computer">切换电脑</string>
     <string name="action_about">关于</string>
     <string name="action_repair">更换电脑</string>
 
