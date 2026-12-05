@@ -44,6 +44,8 @@ public class PairActivity extends AppCompatActivity {
         etToken = findViewById(R.id.etToken);
         btnConnect = findViewById(R.id.btnConnect);
         tvStatus = findViewById(R.id.tvStatus);
+        TextView tvVersion = findViewById(R.id.tvVersion);
+        tvVersion.setText("DSH 随行 v" + BuildConfig.VERSION_NAME + "（build " + BuildConfig.VERSION_CODE + "）");
 
         java.util.List<String> saved = prefs.endpoints();
         if (!saved.isEmpty()) {

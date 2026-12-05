@@ -2,6 +2,15 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
+        android:id="@+id/action_new"
+        android:icon="@drawable/ic_add"
+        android:title="@string/action_new_session"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/action_about"
+        android:title="@string/action_about"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_repair"
         android:title="@string/action_repair"
         app:showAsAction="never" />

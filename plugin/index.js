@@ -17,7 +17,7 @@ export const name = 'mobile-bridge'
 export const inject = ['sessionController']
 
 const BRIDGE_NAME = 'dsh-mobile-bridge'
-const BRIDGE_VERSION = '1.2.0'
+const BRIDGE_VERSION = '1.3.0'
 const DEFAULTS = { host: '0.0.0.0', port: 8720, maxPortProbes: 20, heartbeatMs: 15000 }
 
 /* ── 家目录与配对信息 ───────────────────────────────────────────────── */
@@ -229,15 +229,21 @@ async function readWorkspaceRoster() {
     const tables = raw?.tables?.workspaces ?? {}
     const visible = new Set()
     const titles = new Map()
-    for (const workspace of Object.values(tables)) {
+    const workspaces = []
+    for (const [workspaceId, workspace] of Object.entries(tables)) {
       const title = typeof workspace?.title === 'string' ? workspace.title : ''
-      for (const sessionId of workspace?.sessionIds ?? []) {
+      const sessionIds = Array.isArray(workspace?.sessionIds) ? workspace.sessionIds : []
+      for (const sessionId of sessionIds) {
         visible.add(sessionId)
         titles.set(sessionId, title)
       }
+      workspaces.push({ id: workspaceId, title, count: sessionIds.length })
     }
     const archived = new Set(Array.isArray(raw?.global?.archivedSessionIds) ? raw.global.archivedSessionIds : [])
-    return { visible, archived, titles }
+    const defaultWorkspaceId = typeof raw?.global?.defaultWorkspaceId === 'string'
+      ? raw.global.defaultWorkspaceId
+      : (workspaces[0]?.id ?? '')
+    return { visible, archived, titles, workspaces, defaultWorkspaceId }
   } catch {
     return undefined
   }
@@ -482,6 +488,29 @@ async function handle(req, res, sessions, token, ctx) {
 
   if (req.method === 'GET' && parts[1] === 'balance' && parts.length === 2) {
     return json(res, 200, await readBalance(ctx))
+  }
+
+  if (req.method === 'GET' && parts[1] === 'workspaces' && parts.length === 2) {
+    const roster = await readWorkspaceRoster()
+    return json(res, 200, {
+      workspaces: roster?.workspaces ?? [],
+      defaultWorkspaceId: roster?.defaultWorkspaceId ?? '',
+    })
+  }
+
+  // 新建会话：不指定工作区时落到默认工作区
+  if (req.method === 'POST' && parts[1] === 'sessions' && parts.length === 2) {
+    const body = (await readJsonBody(req)) ?? {}
+    const request = {}
+    if (typeof body.workspaceId === 'string' && body.workspaceId !== '') {
+      request.workspaceId = body.workspaceId
+    } else {
+      const roster = await readWorkspaceRoster()
+      if (roster?.defaultWorkspaceId) request.workspaceId = roster.defaultWorkspaceId
+      else if (typeof body.cwd === 'string' && body.cwd !== '') request.cwd = body.cwd
+    }
+    const created = await sessions.create(request)
+    return json(res, 200, { ok: true, id: created.sessionId, agentPreset: created.agentPreset ?? '' })
   }
 
   const sessionId = parts[2] ? decodeURIComponent(parts[2]) : undefined

@@ -40,6 +40,24 @@ Authorization: Bearer <pairing.token>
 - `status` ∈ `running` | `idle` | `waiting` | `error`
 - 只返回桌面端可见的会话：属于某个工作区、未归档、非空、非子代理
 
+## `GET /v1/workspaces`
+
+```json
+{ "workspaces": [ { "id": "d76da13d-…", "title": "default-workspace", "count": 33 } ],
+  "defaultWorkspaceId": "d76da13d-…" }
+```
+
+## `POST /v1/sessions`
+
+新建会话。不传 `workspaceId` 时落到默认工作区。
+
+```json
+{ "workspaceId": "afa9cb11-…" }
+```
+
+返回 `{"ok": true, "id": "session-…", "agentPreset": "standard"}`。
+新建的空会话不会出现在 `GET /v1/sessions` 里（与桌面一致的过滤规则），发第一条指令后才可见。
+
 ## `GET /v1/sessions/{id}`
 
 ```json

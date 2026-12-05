@@ -105,6 +105,13 @@ public final class Model {
         }
     }
 
+    /** 电脑端的一个工作区。 */
+    public static final class Workspace {
+        public String id = "";
+        public String title = "";
+        public int count = 0;
+    }
+
     public static final class Ping {
         public String name = "";
         public String version = "";

@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -90,7 +91,16 @@ public class SessionsActivity extends AppCompatActivity {
         toolbar.setSubtitle("正在连接…");
         toolbar.inflateMenu(R.menu.menu_sessions);
         toolbar.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == R.id.action_repair) {
+            int id = item.getItemId();
+            if (id == R.id.action_new) {
+                showNewSessionDialog();
+                return true;
+            }
+            if (id == R.id.action_about) {
+                showAbout();
+                return true;
+            }
+            if (id == R.id.action_repair) {
                 repair();
                 return true;
             }
@@ -264,6 +274,88 @@ public class SessionsActivity extends AppCompatActivity {
                 .setPositiveButton(R.string.action_repair, (dialog, which) -> repair())
                 .setNegativeButton("稍后", null)
                 .show();
+    }
+
+    /** 新建会话：先选工作区，再让电脑端创建，然后直接进入该会话。 */
+    private void showNewSessionDialog() {
+        new Thread(() -> {
+            List<Model.Workspace> workspaces = null;
+            String error = null;
+            try {
+                workspaces = api.workspaces();
+            } catch (Exception e) {
+                error = e instanceof Api.Failure
+                        ? e.getMessage()
+                        : "读取工作区失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            }
+            final List<Model.Workspace> list = workspaces;
+            final String message = error;
+
+            main.post(() -> {
+                if (list == null) {
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (list.isEmpty()) {
+                    Toast.makeText(this, "电脑上还没有工作区", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                CharSequence[] labels = new CharSequence[list.size()];
+                for (int i = 0; i < list.size(); i++) {
+                    Model.Workspace workspace = list.get(i);
+                    String name = workspace.title.isEmpty()
+                            ? workspace.id.substring(0, Math.min(8, workspace.id.length()))
+                            : workspace.title;
+                    labels[i] = name + "（" + workspace.count + "）";
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("在哪个工作区新建会话？")
+                        .setItems(labels, (dialog, which) -> createSession(list.get(which)))
+                        .setNegativeButton("取消", null)
+                        .show();
+            });
+        }, "dsh-workspaces").start();
+    }
+
+    private void createSession(Model.Workspace workspace) {
+        new Thread(() -> {
+            try {
+                String sessionId = api.createSession(workspace.id);
+                main.post(() -> {
+                    Intent intent = new Intent(this, SessionActivity.class);
+                    intent.putExtra(SessionActivity.EXTRA_ID, sessionId);
+                    intent.putExtra(SessionActivity.EXTRA_TITLE, "新会话");
+                    startActivity(intent);
+                });
+            } catch (Exception e) {
+                String message = e instanceof Api.Failure
+                        ? e.getMessage()
+                        : "新建失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                main.post(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+            }
+        }, "dsh-create").start();
+    }
+
+    /** 关于：手机端版本、包名、电脑端桥接版本、当前地址。 */
+    private void showAbout() {
+        final String local = "手机端 " + BuildConfig.VERSION_NAME
+                + "（build " + BuildConfig.VERSION_CODE + "）\n"
+                + "包名 " + BuildConfig.APPLICATION_ID + "\n"
+                + "当前地址 " + api.activeAddress();
+        new Thread(() -> {
+            String bridge = "";
+            try {
+                bridge = api.ping().version;
+            } catch (Exception ignored) {
+                // 连不上就只显示手机端信息
+            }
+            final String line = bridge.isEmpty() ? "电脑端桥接 未连上" : ("电脑端桥接 " + bridge);
+            main.post(() -> new AlertDialog.Builder(this)
+                    .setTitle("关于")
+                    .setMessage(local + "\n" + line)
+                    .setPositiveButton("好", null)
+                    .show());
+        }, "dsh-about").start();
     }
 
     private void repair() {

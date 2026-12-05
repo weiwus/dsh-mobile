@@ -278,6 +278,53 @@ public final class Api {
         return Model.Snapshot.from(execGet("sessions/" + encode(sessionId)));
     }
 
+    /** 电脑端的工作区列表。 */
+    public List<Model.Workspace> workspaces() throws IOException, Failure {
+        JSONObject root = execGet("workspaces");
+        JSONArray arr = root.optJSONArray("workspaces");
+        List<Model.Workspace> out = new ArrayList<>();
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                Model.Workspace workspace = new Model.Workspace();
+                workspace.id = item.optString("id", "");
+                workspace.title = item.optString("title", "");
+                workspace.count = item.optInt("count", 0);
+                out.add(workspace);
+            }
+        }
+        return out;
+    }
+
+    /** 新建一个会话，返回它的 id。 */
+    public String createSession(String workspaceId) throws IOException, Failure {
+        if (!isConnected() && !connect()) {
+            throw new IOException("连不上电脑：所有地址都试过了");
+        }
+        JSONObject body = new JSONObject();
+        try {
+            if (workspaceId != null && !workspaceId.isEmpty()) {
+                body.put("workspaceId", workspaceId);
+            }
+        } catch (JSONException ignored) {
+            // 不会发生
+        }
+        Request request = new Request.Builder()
+                .url(baseUrl() + "sessions")
+                .header("Authorization", "Bearer " + token)
+                .post(RequestBody.create(body.toString(), JSON))
+                .build();
+        JSONObject result = exec(request);
+        String id = result.optString("id", "");
+        if (id.isEmpty()) {
+            throw new IOException("电脑没有返回新会话的编号");
+        }
+        return id;
+    }
+
     public void prompt(String sessionId, String text) throws IOException, Failure {
         if (!isConnected() && !connect()) {
             throw new IOException("连不上电脑：所有地址都试过了");

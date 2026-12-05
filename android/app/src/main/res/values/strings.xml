@@ -12,6 +12,8 @@
 
     <string name="sessions_title">工作进展</string>
     <string name="sessions_empty">还没有会话</string>
+    <string name="action_new_session">新建会话</string>
+    <string name="action_about">关于</string>
     <string name="action_repair">更换电脑</string>
 
     <string name="session_input_hint">发一条新指令…</string>
