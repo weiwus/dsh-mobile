@@ -26,7 +26,23 @@ public final class Computer {
         if (!name.isEmpty()) {
             return name;
         }
-        return endpoints.isEmpty() ? "未命名电脑" : endpoints.get(0);
+        return endpoints.isEmpty() ? "未命名电脑" : pretty(endpoints.get(0));
+    }
+
+    /** 用于界面显示：http 省略协议头与默认端口，https 保留协议头、省略 443。 */
+    public static String pretty(String endpoint) {
+        if (endpoint == null) {
+            return "";
+        }
+        String value = endpoint;
+        if (value.startsWith("http://")) {
+            return value.substring(7);
+        }
+        if (value.startsWith("https://")) {
+            String host = value.substring(8);
+            return host.endsWith(":443") ? "https://" + host.substring(0, host.length() - 4) : value;
+        }
+        return value;
     }
 
     public JSONObject toJson() {

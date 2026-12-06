@@ -65,8 +65,9 @@ dsh plugin --profile desktop add <本仓库路径>/plugin
 
 从 [Releases](../../releases) 下载最新 APK，填入 地址 / 端口 / 配对码。
 
-地址可以**填多个，每行一个**（局域网和 ZeroTier 各一个），App 会逐个探测、自动用能通的那个——
-这样在外面连 VPN、回家连 Wi-Fi 都不用改设置。也可以直接把 `url` 在手机上打开自动配对。
+地址可以**填多个，每行一个**（局域网和 ZeroTier 各一个），App 会并行探测、自动用能通的那个——
+这样在外面连 VPN、回家连 Wi-Fi 都不用改设置。也支持 `https://域名`（端口省略即 443），
+配合 frp + TLS 或 Cloudflare Tunnel 使用。也可以直接把 `url` 在手机上打开自动配对。
 
 **3. 连不上先看防火墙**
 

@@ -170,7 +170,8 @@ public final class Prefs {
         sp.edit().remove(KEY_COMPUTERS).remove(KEY_ACTIVE).apply();
     }
 
-    /** 解析用户输入：每行一个，也接受逗号/空格/分号分隔；可写成 host 或 host:port。 */
+    /** 解析用户输入：每行一个，也接受逗号/空格/分号分隔。
+     * 支持 `host`、`host:port`、`http://host`、`https://host:port` 等写法。 */
     public static List<String> parse(String rawAddresses, String rawPort) {
         int fallbackPort = BuildConfig.DEFAULT_PORT;
         try {
@@ -187,29 +188,63 @@ public final class Prefs {
             return out;
         }
         for (String piece : rawAddresses.split("[\\s,;、]+")) {
-            String host = normalizeHost(piece);
-            if (host.isEmpty()) {
-                continue;
-            }
-            int port = fallbackPort;
-            int colon = host.lastIndexOf(':');
-            if (colon > 0 && colon < host.length() - 1) {
-                try {
-                    port = Integer.parseInt(host.substring(colon + 1));
-                    host = host.substring(0, colon);
-                } catch (NumberFormatException ignored) {
-                    // 保留原样，按整串当主机名
-                }
-            }
-            if (host.isEmpty() || port <= 0 || port > 65535) {
-                continue;
-            }
-            String endpoint = host + ":" + port;
-            if (!out.contains(endpoint)) {
+            String endpoint = normalizeEndpoint(piece, fallbackPort);
+            if (endpoint != null && !out.contains(endpoint)) {
                 out.add(endpoint);
             }
         }
         return out;
+    }
+
+    /**
+     * 归一化成一个完整地址：`协议://主机:端口`。
+     * 没写协议按 http；写了 https 又没写端口则用 443，其余用表单里的端口。
+     */
+    public static String normalizeEndpoint(String raw, int fallbackPort) {
+        if (raw == null) {
+            return null;
+        }
+        String value = raw.trim();
+        if (value.isEmpty()) {
+            return null;
+        }
+
+        String scheme = "http";
+        if (value.startsWith("https://")) {
+            scheme = "https";
+            value = value.substring(8);
+        } else if (value.startsWith("http://")) {
+            value = value.substring(7);
+        }
+        int slash = value.indexOf('/');
+        if (slash >= 0) {
+            value = value.substring(0, slash);
+        }
+        if (value.isEmpty()) {
+            return null;
+        }
+
+        String host = value;
+        int port = -1;
+        int colon = value.lastIndexOf(':');
+        if (colon > 0 && colon < value.length() - 1) {
+            try {
+                port = Integer.parseInt(value.substring(colon + 1));
+                host = value.substring(0, colon);
+            } catch (NumberFormatException ignored) {
+                port = -1;
+            }
+        }
+        if (host.isEmpty()) {
+            return null;
+        }
+        if (port <= 0) {
+            port = "https".equals(scheme) ? 443 : fallbackPort;
+        }
+        if (port > 65535) {
+            return null;
+        }
+        return scheme + "://" + host + ":" + port;
     }
 
     /** 允许用户直接粘贴 “192.168.1.5”、“http://192.168.1.5:8720/” 这类写法。 */

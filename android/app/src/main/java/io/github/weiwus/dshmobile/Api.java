@@ -107,9 +107,9 @@ public final class Api {
 
     public String activeAddress() {
         if (isConnected()) {
-            return endpoints.get(activeIndex);
+            return Computer.pretty(endpoints.get(activeIndex));
         }
-        return endpoints.isEmpty() ? "" : endpoints.get(0);
+        return endpoints.isEmpty() ? "" : Computer.pretty(endpoints.get(0));
     }
 
     /** 标记当前地址不可用，下次请求前会重新挑一个。 */
@@ -222,7 +222,7 @@ public final class Api {
     /** 探测一个地址：能通返回 reachable，否则给一句人话解释原因。 */
     private Probe probe(String endpoint) {
         Request request = new Request.Builder()
-                .url("http://" + endpoint + "/v1/ping")
+                .url(httpBase(endpoint) + "/v1/ping")
                 .header("Authorization", "Bearer " + token)
                 .build();
         try (Response response = probeClient.newCall(request).execute()) {
@@ -422,7 +422,16 @@ public final class Api {
             return "";
         }
         int index = isConnected() ? activeIndex : 0;
-        return "http://" + endpoints.get(index) + "/v1/";
+        return httpBase(endpoints.get(index)) + "/v1/";
+    }
+
+    /** 老数据里可能只存了 host:port，没有协议头。 */
+    private static String httpBase(String endpoint) {
+        String value = endpoint == null ? "" : endpoint;
+        if (value.startsWith("http://") || value.startsWith("https://")) {
+            return value;
+        }
+        return "http://" + value;
     }
 
     private Request get(String path) {

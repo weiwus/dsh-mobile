@@ -370,7 +370,7 @@ public class SessionsActivity extends AppCompatActivity {
         for (int i = 0; i < computers.size(); i++) {
             Computer computer = computers.get(i);
             String mark = i == active ? "✓ " : "    ";
-            String address = computer.endpoints.isEmpty() ? "" : computer.endpoints.get(0);
+            String address = computer.endpoints.isEmpty() ? "" : Computer.pretty(computer.endpoints.get(0));
             labels.add(mark + computer.displayName() + "  ·  " + address);
         }
         final int addIndex = labels.size();
