@@ -79,6 +79,7 @@ netsh advfirewall firewall add rule name="DSH Mobile Bridge" dir=in action=allow
 - [架构与信任边界](docs/architecture.md)
 - [HTTP 接口契约](docs/protocol.md)
 - [安全须知](docs/security.md)
+- [远程访问（frp / 公网服务器转发）](docs/remote-access.md)
 
 ## 兼容性
 

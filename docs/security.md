@@ -28,6 +28,7 @@
 | 只在可信网段 | 把插件的 `host` 从 `0.0.0.0` 改成某个具体网卡地址 |
 | 走 VPN | Tailscale / WireGuard，两端入同一虚拟网段，用它的地址访问 |
 | 只走 USB | `adb reverse tcp:8720 tcp:8720`，App 里填 `127.0.0.1`，完全不经过网络 |
+| 走公网 | 必须套 TLS（frp `https2http`、Caddy、Cloudflare Tunnel），见[远程访问](remote-access.md) |
 
 **不要**把 8720 直接端口映射到公网。
 
