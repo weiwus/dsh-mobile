@@ -55,9 +55,67 @@ public final class Model {
         }
     }
 
+    /** 一批等待回答的提问（对应一次 ask_user_question 调用）。 */
+    public static final class Question {
+        public String callId = "";
+        public List<Item> items = new ArrayList<>();
+
+        public static final class Item {
+            public String id = "";
+            public String header = "";
+            public String question = "";
+            public String detail = "";
+            public boolean multiSelect = false;
+            public List<Option> options = new ArrayList<>();
+        }
+
+        public static final class Option {
+            public String label = "";
+            public String description = "";
+        }
+
+        public static Question from(JSONObject o) {
+            Question question = new Question();
+            question.callId = o.optString("callId", "");
+            JSONArray items = o.optJSONArray("questions");
+            if (items != null) {
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject raw = items.optJSONObject(i);
+                    if (raw == null) {
+                        continue;
+                    }
+                    Item item = new Item();
+                    item.id = raw.optString("id", "");
+                    item.header = raw.optString("header", "");
+                    item.question = raw.optString("question", "");
+                    item.detail = raw.optString("detail", "");
+                    item.multiSelect = raw.optBoolean("multiSelect", false);
+                    JSONArray options = raw.optJSONArray("options");
+                    if (options != null) {
+                        for (int k = 0; k < options.length(); k++) {
+                            JSONObject optionRaw = options.optJSONObject(k);
+                            if (optionRaw == null) {
+                                continue;
+                            }
+                            Option option = new Option();
+                            option.label = optionRaw.optString("label", "");
+                            option.description = optionRaw.optString("description", "");
+                            if (!option.label.isEmpty()) {
+                                item.options.add(option);
+                            }
+                        }
+                    }
+                    question.items.add(item);
+                }
+            }
+            return question;
+        }
+    }
+
     public static final class Snapshot {
         public Session session = new Session();
         public List<Msg> messages = new ArrayList<>();
+        public List<Question> questions = new ArrayList<>();
         public String cursor = "";
 
         public static Snapshot from(JSONObject o) {
@@ -72,6 +130,15 @@ public final class Model {
                     JSONObject item = arr.optJSONObject(i);
                     if (item != null) {
                         s.messages.add(Msg.from(item));
+                    }
+                }
+            }
+            JSONArray questions = o.optJSONArray("questions");
+            if (questions != null) {
+                for (int i = 0; i < questions.length(); i++) {
+                    JSONObject item = questions.optJSONObject(i);
+                    if (item != null) {
+                        s.questions.add(Question.from(item));
                     }
                 }
             }

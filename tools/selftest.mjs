@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 const home = mkdtempSync(join(tmpdir(), 'dsh-bridge-selftest-'))
 process.env.DSH_HOME = home
 
-const bundle = pathToFileURL('D:/Dev/android/bridge/dsh-mobile-bridge/index.js').href
+const bundle = pathToFileURL('D:/Dev/android/dsh-mobile/plugin/index.js').href
 const mod = await import(bundle)
 
 /* ── 假会话数据 ─────────────────────────────────────────────────────── */
@@ -62,11 +62,15 @@ const sessionController = {
 /* ── 假 ctx ─────────────────────────────────────────────────────────── */
 
 const disposers = []
+const handlers = new Map()
 const ctx = {
   logger: {
     info: (msg) => console.log('[info]', msg),
     warn: (msg) => console.warn('[warn]', msg),
     debug: () => {},
+  },
+  on: (event, handler) => {
+    handlers.set(event, handler)
   },
   get: (key) => (key === 'deepseekAccount' ? {
     async getBalance() {
@@ -169,6 +173,63 @@ check('指令落到 sessionController.prompt',
   && prompts[0]?.mode === 'queue'
   && prompts[0]?.content?.[0]?.text === '顺便把 release 签名也配好',
   JSON.stringify(prompts[0]?.content))
+
+/* ── 提问：手机端应能看到并回答 ─────────────────────────────────────── */
+
+const questionHandler = handlers.get('user-questions/request')
+check('注册了提问应答器', typeof questionHandler === 'function')
+
+const questionPayload = {
+  id: 'choice',
+  question: '今天先做哪个？',
+  options: [{ label: '会话列表' }, { label: '额度显示' }],
+}
+const aborter = new AbortController()
+const never = new Promise(() => {})   // 桌面端一直不回答
+const phoneAnswered = questionHandler(
+  {
+    agent: { session: { id: 'session-1' } },
+    wait: { callId: 'q-1' },
+    questions: [questionPayload],
+    signal: aborter.signal,
+  },
+  () => never,
+)
+
+const gotQuestion = await readUntil('event: question')
+check('提问被推送到手机', gotQuestion, buffered.includes('今天先做哪个') ? '含问题文本' : '缺问题文本')
+
+const answerResponse = await fetch(`${base}sessions/session-1/answer`, {
+  method: 'POST',
+  headers: { ...auth, 'content-type': 'application/json' },
+  body: JSON.stringify({ callId: 'q-1', answers: [{ id: 'choice', selected: ['额度显示'] }] }),
+})
+check('回答接口接受提交', answerResponse.status === 200, 'status=' + answerResponse.status)
+
+const phoneResult = await Promise.race([phoneAnswered, new Promise((r) => setTimeout(() => r('TIMEOUT'), 3000))])
+check('应答器把手机答案交回给服务',
+  phoneResult !== 'TIMEOUT' && phoneResult?.answers?.[0]?.selected?.[0] === '额度显示',
+  JSON.stringify(phoneResult))
+
+const passthrough = await questionHandler(
+  {
+    agent: { session: { id: 'session-1' } },
+    wait: { callId: 'q-2' },
+    questions: [questionPayload],
+    signal: new AbortController().signal,
+  },
+  async () => ({ answers: [{ id: 'choice', selected: ['会话列表'] }] }),
+)
+check('电脑端先答时原样透传',
+  passthrough?.answers?.[0]?.selected?.[0] === '会话列表',
+  JSON.stringify(passthrough))
+
+const missing = await fetch(`${base}sessions/session-1/answer`, {
+  method: 'POST',
+  headers: { ...auth, 'content-type': 'application/json' },
+  body: JSON.stringify({ callId: 'nope', answers: [] }),
+})
+check('已结束的提问返回 409', missing.status === 409, 'status=' + missing.status)
 
 await reader.cancel()
 closed = true

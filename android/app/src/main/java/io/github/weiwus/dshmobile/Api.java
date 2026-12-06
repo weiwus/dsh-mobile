@@ -299,6 +299,45 @@ public final class Api {
         return out;
     }
 
+    /** 回答一批提问；answers 里每个问题一项，跳过的给空 selected。 */
+    public void answer(String sessionId, List<org.json.JSONObject> answers) throws IOException, Failure {
+        if (!isConnected() && !connect()) {
+            throw new IOException("连不上电脑：所有地址都试过了");
+        }
+        JSONObject body = new JSONObject();
+        try {
+            JSONArray array = new JSONArray();
+            for (JSONObject answer : answers) {
+                array.put(answer);
+            }
+            body.put("answers", array);
+        } catch (JSONException ignored) {
+            // 不会发生
+        }
+        Request request = new Request.Builder()
+                .url(baseUrl() + "sessions/" + encode(sessionId) + "/answer")
+                .header("Authorization", "Bearer " + token)
+                .post(RequestBody.create(body.toString(), JSON))
+                .build();
+        exec(request);
+    }
+
+    /** 组装一条回答：{id, selected[]}。 */
+    public static JSONObject answerItem(String questionId, List<String> selected) {
+        JSONObject item = new JSONObject();
+        try {
+            item.put("id", questionId);
+            JSONArray array = new JSONArray();
+            for (String value : selected) {
+                array.put(value);
+            }
+            item.put("selected", array);
+        } catch (JSONException ignored) {
+            // 不会发生
+        }
+        return item;
+    }
+
     /** 新建一个会话，返回它的 id。 */
     public String createSession(String workspaceId) throws IOException, Failure {
         if (!isConnected() && !connect()) {

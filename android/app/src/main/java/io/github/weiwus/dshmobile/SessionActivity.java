@@ -1,11 +1,13 @@
 package io.github.weiwus.dshmobile;
 
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -20,6 +22,10 @@ import org.json.JSONObject;
 
 import java.io.Closeable;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /** 单个会话：实时进度流 + 提交新指令。 */
 public class SessionActivity extends AppCompatActivity {
@@ -37,7 +43,12 @@ public class SessionActivity extends AppCompatActivity {
     private EditText etInput;
     private MaterialButton btnSend;
     private TextView stateText;
+    private LinearLayout questionBox;
     private BalanceBadge balanceBadge;
+
+    /** 当前等待回答的提问批次，以及每个问题已经勾选的选项。 */
+    private final List<Model.Question> pendingQuestions = new ArrayList<>();
+    private final Map<String, Map<String, List<String>>> selections = new HashMap<>();
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -61,6 +72,7 @@ public class SessionActivity extends AppCompatActivity {
         toolbar = findViewById(R.id.toolbar);
         list = findViewById(R.id.list);
         stateText = findViewById(R.id.stateText);
+        questionBox = findViewById(R.id.questionBox);
         etInput = findViewById(R.id.etInput);
         btnSend = findViewById(R.id.btnSend);
 
@@ -106,6 +118,7 @@ public class SessionActivity extends AppCompatActivity {
                 Model.Snapshot snapshot = api.snapshot(sessionId);
                 main.post(() -> {
                     adapter.setAll(snapshot.messages);
+                    applyQuestions(snapshot.questions);
                     cursor = snapshot.cursor;
                     stateText.setVisibility(View.GONE);
                     applyStatus(snapshot.session);
@@ -212,6 +225,14 @@ public class SessionActivity extends AppCompatActivity {
                 }
                 break;
             }
+            case "question": {
+                if (data.optBoolean("closed", false)) {
+                    removeQuestion(data.optString("callId", ""));
+                } else {
+                    upsertQuestion(Model.Question.from(data));
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -260,6 +281,150 @@ public class SessionActivity extends AppCompatActivity {
                 list.scrollToPosition(count - 1);
             }
         });
+    }
+
+    // ---------------- 提问 ----------------
+
+    private void applyQuestions(List<Model.Question> questions) {
+        pendingQuestions.clear();
+        if (questions != null) {
+            pendingQuestions.addAll(questions);
+        }
+        renderQuestions();
+    }
+
+    private void upsertQuestion(Model.Question question) {
+        for (int i = 0; i < pendingQuestions.size(); i++) {
+            if (pendingQuestions.get(i).callId.equals(question.callId)) {
+                pendingQuestions.set(i, question);
+                renderQuestions();
+                return;
+            }
+        }
+        pendingQuestions.add(question);
+        renderQuestions();
+    }
+
+    private void removeQuestion(String callId) {
+        for (int i = 0; i < pendingQuestions.size(); i++) {
+            if (pendingQuestions.get(i).callId.equals(callId)) {
+                pendingQuestions.remove(i);
+                selections.remove(callId);
+                renderQuestions();
+                return;
+            }
+        }
+    }
+
+    /** 把等待回答的提问渲染成输入框上方的卡片。 */
+    private void renderQuestions() {
+        questionBox.removeAllViews();
+        if (pendingQuestions.isEmpty()) {
+            questionBox.setVisibility(View.GONE);
+            return;
+        }
+        questionBox.setVisibility(View.VISIBLE);
+
+        for (final Model.Question batch : pendingQuestions) {
+            Map<String, List<String>> chosen = selections.get(batch.callId);
+            if (chosen == null) {
+                chosen = new HashMap<>();
+                selections.put(batch.callId, chosen);
+            }
+            final Map<String, List<String>> picked = chosen;
+
+            for (final Model.Question.Item item : batch.items) {
+                if (!item.header.isEmpty()) {
+                    TextView header = new TextView(this);
+                    header.setText(item.header);
+                    header.setTextSize(11f);
+                    header.setTextColor(getColor(R.color.text_secondary));
+                    header.setPadding(0, dp(8), 0, dp(2));
+                    questionBox.addView(header);
+                }
+
+                TextView text = new TextView(this);
+                text.setText(item.question);
+                text.setTextSize(15f);
+                text.setTextColor(getColor(R.color.text_primary));
+                text.setTypeface(null, Typeface.BOLD);
+                questionBox.addView(text);
+
+                if (!item.detail.isEmpty()) {
+                    TextView detail = new TextView(this);
+                    detail.setText(item.detail);
+                    detail.setTextSize(12f);
+                    detail.setTextColor(getColor(R.color.text_secondary));
+                    questionBox.addView(detail);
+                }
+
+                List<String> current = picked.get(item.id);
+                for (final Model.Question.Option option : item.options) {
+                    boolean selected = current != null && current.contains(option.label);
+                    MaterialButton button = new MaterialButton(this);
+                    button.setAllCaps(false);
+                    button.setTextSize(14f);
+                    button.setText(selected ? "✓ " + option.label : option.label);
+                    button.setOnClickListener(v -> {
+                        List<String> values = picked.get(item.id);
+                        if (values == null) {
+                            values = new ArrayList<>();
+                            picked.put(item.id, values);
+                        }
+                        if (item.multiSelect) {
+                            if (values.contains(option.label)) {
+                                values.remove(option.label);
+                            } else {
+                                values.add(option.label);
+                            }
+                        } else {
+                            values.clear();
+                            values.add(option.label);
+                        }
+                        renderQuestions();
+                    });
+                    questionBox.addView(button);
+                }
+            }
+
+            MaterialButton submit = new MaterialButton(this);
+            submit.setAllCaps(false);
+            submit.setText("提交回答");
+            submit.setOnClickListener(v -> submitAnswers(batch, picked));
+            questionBox.addView(submit);
+
+            MaterialButton skip = new MaterialButton(this);
+            skip.setAllCaps(false);
+            skip.setText("全部跳过");
+            skip.setOnClickListener(v -> submitAnswers(batch, new HashMap<>()));
+            questionBox.addView(skip);
+        }
+    }
+
+    private void submitAnswers(final Model.Question batch, Map<String, List<String>> chosen) {
+        final List<JSONObject> answers = new ArrayList<>();
+        for (Model.Question.Item item : batch.items) {
+            List<String> picked = chosen.get(item.id);
+            answers.add(Api.answerItem(item.id, picked == null ? new ArrayList<>() : picked));
+        }
+        new Thread(() -> {
+            try {
+                api.answer(sessionId, answers);
+                main.post(() -> {
+                    removeQuestion(batch.callId);
+                    Toast.makeText(this, "已提交", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                String message = e instanceof Api.Failure
+                        ? e.getMessage()
+                        : "提交失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                main.post(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+            }
+        }, "dsh-answer").start();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private void closeStream() {

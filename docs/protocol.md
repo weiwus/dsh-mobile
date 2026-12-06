@@ -81,6 +81,32 @@ Authorization: Bearer <pairing.token>
 
 另有 15 秒一次的 `: ping` 注释行作为心跳。客户端断线应重连，并用 `cursor` 或重新拉快照补洞。
 
+## 提问（`ask_user_question`）
+
+会话快照的 `questions` 字段，以及 SSE 的 `question` 事件，都会带上等待回答的提问：
+
+```json
+{ "callId": "call_abc", "questions": [ {
+    "id": "choice", "header": "界面形态", "question": "你更想要哪种？", "detail": "",
+    "multiSelect": false,
+    "options": [ { "label": "原生界面", "description": "…" } ]
+} ] }
+```
+
+提问被回答或超时后，推 `{"callId": "…", "closed": true}`。
+
+回答用 `POST /v1/sessions/{id}/answer`：
+
+```json
+{ "callId": "call_abc",
+  "answers": [ { "id": "choice", "selected": ["原生界面"] } ] }
+```
+
+`selected` 为空数组表示跳过该问题。已结束的提问返回 `409`。
+
+> 插件把手机注册成**并行应答器**：手机和电脑谁先回答就用谁的，谁都没答时行为与之前一致。
+> 权限确认（允许/拒绝）走的是另一条通道，目前仍需在电脑上处理。
+
 ## `POST /v1/sessions/{id}/prompt`
 
 ```json

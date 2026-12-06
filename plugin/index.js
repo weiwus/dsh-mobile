@@ -17,7 +17,7 @@ export const name = 'mobile-bridge'
 export const inject = ['sessionController']
 
 const BRIDGE_NAME = 'dsh-mobile-bridge'
-const BRIDGE_VERSION = '1.3.0'
+const BRIDGE_VERSION = '1.4.0'
 const DEFAULTS = { host: '0.0.0.0', port: 8720, maxPortProbes: 20, heartbeatMs: 15000 }
 
 /* ── 家目录与配对信息 ───────────────────────────────────────────────── */
@@ -367,11 +367,108 @@ async function readBalance(ctx) {
   return result
 }
 
+/* ── 用户提问：把等待中的提问转给手机，并接住手机的回答 ─────────── */
+
+/** callId → { sessionId, questions, answer(answers) } */
+const pendingQuestions = new Map()
+/** 正在监听 SSE 的手机：{ sessionId, write } */
+const questionStreams = new Set()
+
+function questionsOf(sessionId) {
+  const out = []
+  for (const entry of pendingQuestions.values()) {
+    if (entry.sessionId !== sessionId) continue
+    out.push({ callId: entry.callId, questions: entry.questions })
+  }
+  return out
+}
+
+function publishQuestion(sessionId, payload) {
+  for (const stream of questionStreams) {
+    if (stream.sessionId === sessionId) {
+      stream.write('question', payload)
+    }
+  }
+}
+
+/**
+ * 注册成应答器：手机和电脑谁先给答案就用谁的。
+ * 用 prepend 保证排在 Web 应答器之前，否则下游一旦阻塞就拿不到请求。
+ */
+function registerAnswerer(ctx) {
+  ctx.on('user-questions/request', async (request, next) => {
+    let nextCalled = false
+    const downstreamOf = () => {
+      nextCalled = true
+      return next()
+    }
+    try {
+      const sessionId = request?.agent?.session?.id
+      const callId = request?.wait?.callId
+      if (!sessionId || !callId) {
+        return downstreamOf()
+      }
+
+      let deliver = () => {}
+      let answered = null
+      const phoneAnswer = new Promise((resolve) => {
+        deliver = (value) => {
+          answered = value
+          resolve('phone')
+        }
+      })
+
+      const entry = {
+        callId,
+        sessionId,
+        questions: request.questions ?? [],
+        answer: deliver,
+      }
+      pendingQuestions.set(callId, entry)
+      publishQuestion(sessionId, { callId, questions: entry.questions })
+
+      const close = () => {
+        pendingQuestions.delete(callId)
+        publishQuestion(sessionId, { callId, closed: true })
+      }
+      request.signal?.addEventListener('abort', () => deliver(null), { once: true })
+
+      const downstream = downstreamOf().then(
+        (value) => ({ value }),
+        (error) => ({ error }),
+      )
+
+      await Promise.race([phoneAnswer, downstream])
+      if (answered) {
+        close()
+        return answered
+      }
+
+      const settled = await downstream
+      close()
+      if (settled.error) {
+        // 没有下游应答器（比如桌面端没开）：交给手机，直到提问被取消
+        await phoneAnswer
+        return answered ?? downstreamOf()
+      }
+      return settled.value
+    } catch (error) {
+      // 兜底：绝不因为桥接出错而挡住电脑端的问答
+      ctx.logger?.warn?.('[mobile-bridge] 提问转发失败：%s', error?.message ?? error)
+      if (nextCalled) {
+        throw error
+      }
+      return downstreamOf()
+    }
+  }, false)
+}
+
 /* ── 插件主体 ───────────────────────────────────────────────────────── */
 
 export function apply(ctx, rawConfig) {
   const config = { ...DEFAULTS, ...(rawConfig ?? {}) }
   const sessions = ctx.sessionController
+  registerAnswerer(ctx)
 
   // 令牌与监听都是异步的；任何失败都只记日志，绝不让整个 profile 起不来。
   ctx.effect(async () => {
@@ -418,9 +515,11 @@ async function startBridge(ctx, config, sessions) {
       + `[mobile-bridge] 也可以手填 地址=${lan} 端口=${port} 配对码=${info.token}`,
     )
 
-    return async () => {
+    // 同步释放：不能用 await server.close()——手机端会自动重连 SSE，
+    // 新连接会让 close 永远等不到回调，进而把 HMR 事务卡死。
+    return () => {
       server.closeAllConnections?.()
-      await new Promise((done) => server.close(() => done()))
+      server.close(() => {})
     }
   }
 }
@@ -538,6 +637,7 @@ async function handle(req, res, sessions, token, ctx) {
       },
       messages,
       cursor: String(page?.cursor ?? ''),
+      questions: questionsOf(sessionId),
     })
   }
 
@@ -557,6 +657,26 @@ async function handle(req, res, sessions, token, ctx) {
       clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     }, AbortSignal.timeout(30000))
     return json(res, 200, { ok: true, accepted: true })
+  }
+
+  if (req.method === 'POST' && tail === 'answer') {
+    const body = (await readJsonBody(req)) ?? {}
+    const callId = typeof body.callId === 'string' ? body.callId : ''
+    const answers = Array.isArray(body.answers) ? body.answers : []
+    let entry
+    if (callId !== '') {
+      entry = pendingQuestions.get(callId)
+    } else {
+      entry = [...pendingQuestions.values()].find((item) => item.sessionId === sessionId)
+    }
+    if (!entry) {
+      return json(res, 409, {
+        ok: false,
+        error: '这个提问已经不在等待状态（可能已在电脑上回答，或已超时）',
+      })
+    }
+    entry.answer({ answers })
+    return json(res, 200, { ok: true })
   }
 
   if (req.method === 'POST' && tail === 'cancel') {
@@ -581,6 +701,13 @@ async function streamSession(req, res, sessions, sessionId, ctx) {
   const write = (event, data) => {
     if (res.writableEnded) return
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  }
+
+  // 订阅这路上的提问：先补发当前还在等待的，之后随推送
+  const questionStream = { sessionId, write }
+  questionStreams.add(questionStream)
+  for (const question of questionsOf(sessionId)) {
+    write('question', question)
   }
 
   const heartbeat = setInterval(() => {
@@ -614,6 +741,7 @@ async function streamSession(req, res, sessions, sessionId, ctx) {
   res.on('close', () => {
     clearInterval(heartbeat)
     clearInterval(poller)
+    questionStreams.delete(questionStream)
     abort.abort()
   })
 
