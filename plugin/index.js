@@ -1,4 +1,4 @@
-/**
+﻿/**
  * DSH 手机桥（host 插件）
  *
  * 在 DSH 主进程里起一个带令牌的局域网 HTTP 端口，把 ctx.sessionController
@@ -17,7 +17,7 @@ export const name = 'mobile-bridge'
 export const inject = ['sessionController']
 
 const BRIDGE_NAME = 'dsh-mobile-bridge'
-const BRIDGE_VERSION = '1.4.0'
+const BRIDGE_VERSION = '1.4.1'
 const DEFAULTS = { host: '0.0.0.0', port: 8720, maxPortProbes: 20, heartbeatMs: 15000 }
 
 /* ── 家目录与配对信息 ───────────────────────────────────────────────── */
@@ -262,6 +262,12 @@ async function listVisible(sessions) {
     return roster.visible.has(item.sessionId) && !roster.archived.has(item.sessionId)
   })
 
+  // 有提问在等手机回答的会话：列表上直接标成「等待你确认」
+  const waiting = new Set()
+  for (const entry of pendingQuestions.values()) {
+    waiting.add(entry.sessionId)
+  }
+
   // 没有标题的会话，用它的第一条用户指令兜底（结果永久缓存，每次最多补 30 个）
   const budget = { left: 30 }
   const rows = []
@@ -271,6 +277,9 @@ async function listVisible(sessions) {
       row.title = await resolveFallbackTitle(sessions, item.sessionId, budget)
     }
     row.workspaceTitle = roster?.titles.get(item.sessionId) ?? ''
+    if (waiting.has(item.sessionId)) {
+      row.status = 'waiting'
+    }
     rows.push(row)
   }
   return rows
