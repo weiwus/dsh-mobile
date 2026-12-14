@@ -231,6 +231,17 @@ const missing = await fetch(`${base}sessions/session-1/answer`, {
 })
 check('已结束的提问返回 409', missing.status === 409, 'status=' + missing.status)
 
+// 插件清单必须能被 JSON 解析：PowerShell 的 Set-Content -Encoding UTF8 会写入 BOM，
+// 而 DSH 读取 package.json 时不做 BOM 容忍，整个 bundle 会被丢掉。
+let manifestOk = false
+try {
+  const manifestText = readFileSync(new URL('../plugin/package.json', import.meta.url), 'utf8')
+  manifestOk = !manifestText.startsWith('\uFEFF') && JSON.parse(manifestText).name === 'dsh-mobile-bridge'
+} catch {
+  manifestOk = false
+}
+check('插件 package.json 无 BOM 且可解析', manifestOk)
+
 await reader.cancel()
 closed = true
 queueWaiter?.(null)

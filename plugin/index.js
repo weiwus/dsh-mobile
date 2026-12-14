@@ -1,4 +1,4 @@
-﻿/**
+/**
  * DSH 手机桥（host 插件）
  *
  * 在 DSH 主进程里起一个带令牌的局域网 HTTP 端口，把 ctx.sessionController
