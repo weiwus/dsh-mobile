@@ -18,6 +18,7 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
 
+import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -104,6 +105,10 @@ public class SessionsActivity extends AppCompatActivity {
                 showAbout();
                 return true;
             }
+            if (id == R.id.action_check_update) {
+                checkForUpdates(false);
+                return true;
+            }
             return false;
         });
 
@@ -129,6 +134,10 @@ public class SessionsActivity extends AppCompatActivity {
         load(true);
         main.postDelayed(tick, REFRESH_MS);
         balanceBadge.start();
+        if (!autoChecked) {
+            autoChecked = true;
+            checkForUpdates(true);
+        }
     }
 
     @Override
@@ -419,6 +428,77 @@ public class SessionsActivity extends AppCompatActivity {
         intent.putExtra("add", !editActive);
         startActivity(intent);
         finish();
+    }
+
+    /** 启动后自动查一次更新（每个进程一次）。 */
+    private static boolean autoChecked = false;
+
+    private void checkForUpdates(final boolean silent) {
+        new Thread(() -> {
+            UpdateChecker.Release release = null;
+            String error = null;
+            try {
+                release = UpdateChecker.latest();
+            } catch (Exception e) {
+                error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            }
+            final UpdateChecker.Release result = release;
+            final String message = error;
+
+            main.post(() -> {
+                if (result == null) {
+                    if (!silent) {
+                        Toast.makeText(this, "检查更新失败：" + message, Toast.LENGTH_LONG).show();
+                    }
+                    return;
+                }
+                if (!UpdateChecker.isNewer(result.version, BuildConfig.VERSION_NAME)) {
+                    if (!silent) {
+                        Toast.makeText(this, "已是最新版本 " + BuildConfig.VERSION_NAME, Toast.LENGTH_SHORT).show();
+                    }
+                    return;
+                }
+                promptUpdate(result);
+            });
+        }, "dsh-update-check").start();
+    }
+
+    private void promptUpdate(final UpdateChecker.Release release) {
+        String notes = release.notes == null ? "" : release.notes.trim();
+        if (notes.length() > 600) {
+            notes = notes.substring(0, 600) + "…";
+        }
+        String size = release.apkSize > 0
+                ? "（" + String.format(java.util.Locale.US, "%.1f", release.apkSize / 1024d / 1024d) + " MB）"
+                : "";
+        new AlertDialog.Builder(this)
+                .setTitle("发现新版本 " + release.version)
+                .setMessage("当前版本 " + BuildConfig.VERSION_NAME + size
+                        + (notes.isEmpty() ? "" : "\n\n" + notes))
+                .setPositiveButton("立即更新", (dialog, which) -> downloadUpdate(release))
+                .setNegativeButton("稍后", null)
+                .show();
+    }
+
+    private void downloadUpdate(final UpdateChecker.Release release) {
+        Toast.makeText(this, "正在下载 " + release.version + " …", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                final File apk = Updater.download(this, release);
+                main.post(() -> {
+                    try {
+                        Updater.install(this, apk);
+                    } catch (Exception e) {
+                        Toast.makeText(this,
+                                "无法调起安装：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()),
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (Exception e) {
+                final String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                main.post(() -> Toast.makeText(this, "更新失败：" + message, Toast.LENGTH_LONG).show());
+            }
+        }, "dsh-update-download").start();
     }
 
     private void repair() {

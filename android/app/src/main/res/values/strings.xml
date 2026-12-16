@@ -16,6 +16,7 @@
     <string name="action_new_session">新建会话</string>
     <string name="action_switch_computer">切换电脑</string>
     <string name="action_about">关于</string>
+    <string name="action_check_update">检查更新</string>
     <string name="action_repair">更换电脑</string>
 
     <string name="session_input_hint">发一条新指令…</string>
