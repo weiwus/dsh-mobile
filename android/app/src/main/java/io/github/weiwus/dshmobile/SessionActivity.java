@@ -1,16 +1,22 @@
 package io.github.weiwus.dshmobile;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -20,8 +26,10 @@ import com.google.android.material.button.MaterialButton;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -44,11 +52,21 @@ public class SessionActivity extends AppCompatActivity {
     private MaterialButton btnSend;
     private TextView stateText;
     private LinearLayout questionBox;
+    private MaterialButton btnImage;
+    private TextView imageInfo;
     private BalanceBadge balanceBadge;
 
-    /** 当前等待回答的提问批次，以及每个问题已经勾选的选项。 */
+    /** 待发送的图片与待回答问题。 */
+    private final List<Model.Image> pendingImages = new ArrayList<>();
     private final List<Model.Question> pendingQuestions = new ArrayList<>();
     private final Map<String, Map<String, List<String>>> selections = new HashMap<>();
+
+    private final ActivityResultLauncher<String> pickImage =
+            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+                if (uri != null) {
+                    addImage(uri);
+                }
+            });
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -75,6 +93,14 @@ public class SessionActivity extends AppCompatActivity {
         questionBox = findViewById(R.id.questionBox);
         etInput = findViewById(R.id.etInput);
         btnSend = findViewById(R.id.btnSend);
+        btnImage = findViewById(R.id.btnImage);
+        imageInfo = findViewById(R.id.imageInfo);
+
+        btnImage.setOnClickListener(v -> pickImage.launch("image/*"));
+        imageInfo.setOnClickListener(v -> {
+            pendingImages.clear();
+            renderPendingImages();
+        });
 
         String title = getIntent().getStringExtra(EXTRA_TITLE);
         toolbar.setTitle(TextUtils.isEmpty(title) ? "会话" : title);
@@ -243,16 +269,19 @@ public class SessionActivity extends AppCompatActivity {
     }
 
     private void send() {
-        String text = etInput.getText().toString().trim();
-        if (text.isEmpty()) {
+        final String text = etInput.getText().toString().trim();
+        if (text.isEmpty() && pendingImages.isEmpty()) {
             return;
         }
+        final List<Model.Image> images = new ArrayList<>(pendingImages);
         btnSend.setEnabled(false);
         new Thread(() -> {
             try {
-                api.prompt(sessionId, text);
+                api.prompt(sessionId, text, images);
                 main.post(() -> {
                     etInput.setText("");
+                    pendingImages.clear();
+                    renderPendingImages();
                     btnSend.setEnabled(true);
                 });
             } catch (Exception e) {
@@ -265,6 +294,65 @@ public class SessionActivity extends AppCompatActivity {
                 });
             }
         }, "dsh-prompt").start();
+    }
+
+    // ---------------- 图片 ----------------
+
+    private void addImage(final Uri uri) {
+        new Thread(() -> {
+            try {
+                Bitmap bitmap = decodeScaled(uri, 1600);
+                if (bitmap == null) {
+                    throw new IOException("无法读取这张图片");
+                }
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out);
+                String base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+
+                Model.Image image = new Model.Image();
+                image.name = "photo.jpg";
+                image.mediaType = "image/jpeg";
+                image.data = base64;
+
+                main.post(() -> {
+                    if (pendingImages.size() >= 4) {
+                        Toast.makeText(this, "最多一次发送 4 张图片", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    pendingImages.add(image);
+                    renderPendingImages();
+                });
+            } catch (Exception e) {
+                main.post(() -> Toast.makeText(this, "图片处理失败：" + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }, "dsh-image").start();
+    }
+
+    /** 按目标长边降采样解码，避免把几十兆的原图读进内存。 */
+    private Bitmap decodeScaled(Uri uri, int maxSide) throws IOException {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            BitmapFactory.decodeStream(in, null, bounds);
+        }
+        int sample = 1;
+        while (bounds.outWidth / (sample * 2) >= maxSide || bounds.outHeight / (sample * 2) >= maxSide) {
+            sample *= 2;
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            return BitmapFactory.decodeStream(in, null, options);
+        }
+    }
+
+    private void renderPendingImages() {
+        if (pendingImages.isEmpty()) {
+            imageInfo.setVisibility(View.GONE);
+            return;
+        }
+        imageInfo.setVisibility(View.VISIBLE);
+        imageInfo.setText("已选 " + pendingImages.size() + " 张图片（点此清除）");
     }
 
     private boolean isNearBottom() {

@@ -110,8 +110,13 @@ Authorization: Bearer <pairing.token>
 ## `POST /v1/sessions/{id}/prompt`
 
 ```json
-{ "text": "继续，把签名配置也补上", "mode": "queue" }
+{ "text": "继续，把签名配置也补上", "mode": "queue",
+  "images": [ { "name": "photo.jpg", "mediaType": "image/jpeg", "data": "<base64>" } ] }
 ```
+
+`images` 可省略；有图时 `text` 可为空。`data` 必须是**规范 base64**（不带换行、不带 `data:` 前缀），
+DSH 会校验并拒绝非规范形式。支持 `image/png`、`image/jpeg`、`image/webp`、`image/gif`，
+张数与总字节受 DSH 的 `imageLimits` 限制（模型不支持图片输入时会被拒绝）。
 
 `mode` 可选 `queue`（默认，排队）或 `steer`（插队）。返回：
 

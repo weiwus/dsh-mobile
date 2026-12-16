@@ -365,14 +365,30 @@ public final class Api {
     }
 
     public void prompt(String sessionId, String text) throws IOException, Failure {
+        prompt(sessionId, text, null);
+    }
+
+    /** 发指令，可同时带若干张图片。 */
+    public void prompt(String sessionId, String text, List<Model.Image> images) throws IOException, Failure {
         if (!isConnected() && !connect()) {
             throw new IOException("连不上电脑：所有地址都试过了");
         }
         JSONObject body = new JSONObject();
         try {
-            body.put("text", text);
+            body.put("text", text == null ? "" : text);
+            if (images != null && !images.isEmpty()) {
+                JSONArray array = new JSONArray();
+                for (Model.Image image : images) {
+                    JSONObject item = new JSONObject();
+                    item.put("name", image.name);
+                    item.put("mediaType", image.mediaType);
+                    item.put("data", image.data);
+                    array.put(item);
+                }
+                body.put("images", array);
+            }
         } catch (JSONException ignored) {
-            // 不会发生：key 与值都是普通字符串
+            // 不会发生
         }
         Request request = new Request.Builder()
                 .url(baseUrl() + "sessions/" + encode(sessionId) + "/prompt")

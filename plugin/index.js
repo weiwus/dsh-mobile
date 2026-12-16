@@ -17,7 +17,7 @@ export const name = 'mobile-bridge'
 export const inject = ['sessionController']
 
 const BRIDGE_NAME = 'dsh-mobile-bridge'
-const BRIDGE_VERSION = '1.4.2'
+const BRIDGE_VERSION = '1.5.0'
 const DEFAULTS = { host: '0.0.0.0', port: 8720, maxPortProbes: 20, heartbeatMs: 15000 }
 
 /* ── 家目录与配对信息 ───────────────────────────────────────────────── */
@@ -472,9 +472,19 @@ function registerAnswerer(ctx) {
       const settled = await downstream
       close()
       if (settled.error) {
+        if (answered) {
+          return answered
+        }
+        if (request?.signal?.aborted) {
+          // 提问被取消：原样抛出，绝不再调一次 next()，否则会留下永不结束的监听
+          throw settled.error
+        }
         // 没有下游应答器（比如桌面端没开）：交给手机，直到提问被取消
         await phoneAnswer
-        return answered ?? downstreamOf()
+        if (answered) {
+          return answered
+        }
+        throw settled.error
       }
       return settled.value
     } catch (error) {
@@ -676,16 +686,31 @@ async function handle(req, res, sessions, token, ctx) {
   }
 
   if (req.method === 'POST' && tail === 'prompt') {
-    const body = await readJsonBody(req)
+    // 图片走 base64，body 上限放宽到 32MB
+    const body = await readJsonBody(req, 32 * 1024 * 1024)
     const text = typeof body?.text === 'string' ? body.text.trim() : ''
-    if (text === '') return json(res, 400, { ok: false, error: 'empty text' })
+    const images = Array.isArray(body?.images) ? body.images : []
+
+    const content = []
+    if (text !== '') content.push({ type: 'text', text })
+    for (const image of images) {
+      if (!image || typeof image.data !== 'string' || image.data === '') continue
+      const mediaType = typeof image.mediaType === 'string' ? image.mediaType : 'image/jpeg'
+      const part = { type: 'image', mediaType, data: image.data }
+      if (typeof image.name === 'string' && image.name !== '') part.name = image.name
+      content.push(part)
+    }
+    if (content.length === 0) {
+      return json(res, 400, { ok: false, error: 'empty text' })
+    }
+
     await sessions.prompt({
       requestId: randomUUID(),
       sessionId,
       mode: body?.mode === 'steer' ? 'steer' : 'queue',
-      content: [{ type: 'text', text }],
+      content,
       clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    }, AbortSignal.timeout(30000))
+    }, AbortSignal.timeout(60000))
     return json(res, 200, { ok: true, accepted: true })
   }
 

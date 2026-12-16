@@ -56,6 +56,13 @@ public final class Model {
     }
 
     /** 一批等待回答的提问（对应一次 ask_user_question 调用）。 */
+    /** 一张待发送的图片（base64）。 */
+    public static final class Image {
+        public String name = "";
+        public String mediaType = "image/jpeg";
+        public String data = "";
+    }
+
     public static final class Question {
         public String callId = "";
         public List<Item> items = new ArrayList<>();
