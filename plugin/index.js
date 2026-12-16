@@ -17,7 +17,7 @@ export const name = 'mobile-bridge'
 export const inject = ['sessionController']
 
 const BRIDGE_NAME = 'dsh-mobile-bridge'
-const BRIDGE_VERSION = '1.4.1'
+const BRIDGE_VERSION = '1.4.2'
 const DEFAULTS = { host: '0.0.0.0', port: 8720, maxPortProbes: 20, heartbeatMs: 15000 }
 
 /* ── 家目录与配对信息 ───────────────────────────────────────────────── */
@@ -378,6 +378,16 @@ async function readBalance(ctx) {
 
 /* ── 用户提问：把等待中的提问转给手机，并接住手机的回答 ─────────── */
 
+/** 少量运行时诊断信息，便于排查"手机没看到提问"这类问题（/v1/debug 可读）。 */
+const debugInfo = {
+  calls: 0,
+  lastKeys: [],
+  lastHasAgent: false,
+  lastSessionId: '',
+  lastError: '',
+  pending: 0,
+}
+
 /** callId → { sessionId, questions, answer(answers) } */
 const pendingQuestions = new Map()
 /** 正在监听 SSE 的手机：{ sessionId, write } */
@@ -412,9 +422,15 @@ function registerAnswerer(ctx) {
       return next()
     }
     try {
-      const sessionId = request?.agent?.session?.id
+      debugInfo.calls += 1
+      debugInfo.lastKeys = Object.keys(request ?? {})
+      debugInfo.lastHasAgent = Boolean(request?.agent)
+      const sessionId = request?.agent?.session?.id ?? request?.agent?.id
+      debugInfo.lastSessionId = sessionId ?? ''
+      // 旧版 ask_user_question 工具（blocking 形式）不带 wait.callId，自己生成一个当登记键
       const callId = request?.wait?.callId
-      if (!sessionId || !callId) {
+        ?? `ask-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      if (!sessionId) {
         return downstreamOf()
       }
 
@@ -463,13 +479,14 @@ function registerAnswerer(ctx) {
       return settled.value
     } catch (error) {
       // 兜底：绝不因为桥接出错而挡住电脑端的问答
+      debugInfo.lastError = String(error?.message ?? error)
       ctx.logger?.warn?.('[mobile-bridge] 提问转发失败：%s', error?.message ?? error)
       if (nextCalled) {
         throw error
       }
       return downstreamOf()
     }
-  }, false)
+  }, true)
 }
 
 /* ── 插件主体 ───────────────────────────────────────────────────────── */
@@ -596,6 +613,10 @@ async function handle(req, res, sessions, token, ctx) {
 
   if (req.method === 'GET' && parts[1] === 'balance' && parts.length === 2) {
     return json(res, 200, await readBalance(ctx))
+  }
+
+  if (req.method === 'GET' && parts[1] === 'debug' && parts.length === 2) {
+    return json(res, 200, { ...debugInfo, pending: pendingQuestions.size })
   }
 
   if (req.method === 'GET' && parts[1] === 'workspaces' && parts.length === 2) {
