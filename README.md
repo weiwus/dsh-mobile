@@ -30,6 +30,7 @@ DSH 的 Web GUI 只监听 `127.0.0.1`，手机本来就连不上；把它改绑�
 |---|---|
 | 会话列表 | 与桌面一致的可见性（按工作区归属、排除已归档与空会话），顶部可按工作区筛选，4 秒刷新 |
 | 多地址容错 | 可存多个地址（局域网 + ZeroTier/Tailscale），并行探测、自动用能通的那个；网络切换后自动重挑 |
+| 中心 API（回合制） | 可选：电脑插件每 ~3 秒同步会话快照并拉取指令；手机只在等回答时轮询。见下「中心 API」 |
 | 公网中继 | 可选：电脑主动连到自建中继（`tools/relay-server.mjs`），手机只填一个 https 地址，公网 IP 即可；也提供 Laravel 包（`relay/`，`php artisan dsh:relay`） |
 | 多台电脑 | 可配对多台电脑，工具菜单一键切换；支持添加、编辑、删除，副标题显示当前电脑 |
 | 看得懂的报错 | 连不上时逐条列出每个地址的结论：超时（不在同一网络/防火墙）、拒绝连接（桥接没开）、401（配对码错） |
@@ -78,6 +79,17 @@ dsh plugin --profile desktop add <本仓库路径>/plugin
 ```powershell
 netsh advfirewall firewall add rule name="DSH Mobile Bridge" dir=in action=allow protocol=TCP localport=8720
 ```
+
+## 中心 API（回合制轮询）
+
+不想做穿透/中继时，可以把单独的新 Laravel 项目 `dsh-hub` 部署到公网当中心：
+
+1. `php artisan migrate`，然后用 `php artisan dsh:token --kind=desktop` 与 `--kind=mobile` 各生成一个令牌
+2. 电脑：`%USERPROFILE%\.dsh\mobile-bridge\hub.json` 写 `{"url":"https://你的域名","token":"desktop令牌"}`（插件 **1.7.0+**，每 3 秒同步一次）
+3. 手机：App **1.12.0+**，配对页地址填 hub 地址，配对码填 mobile 令牌
+
+流程是回合制：手机发问后每 2.5 秒拉一次快照，**收到回答就停止**；电脑插件每 3 秒「推快照 + 拉指令」。
+不用 SSE/WebSocket/中继，也不需要电脑可被访问。hub 项目的 README 有完整部署说明。
 
 ## 文档
 

@@ -41,7 +41,8 @@ public class SessionActivity extends AppCompatActivity {
     public static final String EXTRA_ID = "session_id";
     public static final String EXTRA_TITLE = "session_title";
 
-    private static final long RECONNECT_MS = 2500L;
+    private static final long POLL_MS = 2500L;
+    private static final long WAIT_TIMEOUT_MS = 10 * 60 * 1000L;
 
     private Api api;
     private MessagesAdapter adapter;
@@ -72,8 +73,13 @@ public class SessionActivity extends AppCompatActivity {
 
     private String sessionId = "";
     private String cursor = "";
-    private Closeable stream;
     private boolean destroyed;
+    private List<Model.Msg> currentMessages = new ArrayList<>();
+    private boolean polling = false;
+    private boolean waitingForAnswer = false;
+    private long waitingSince = 0L;
+    private int baselineAssistant = 0;
+    private boolean firstResume = true;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -125,6 +131,12 @@ public class SessionActivity extends AppCompatActivity {
         if (balanceBadge != null) {
             balanceBadge.start();
         }
+        if (firstResume) {
+            firstResume = false;
+        } else if (!destroyed) {
+            // 回到前台只拉一次；只有“正在等电脑”时才会继续轮询
+            refreshOnce();
+        }
     }
 
     @Override
@@ -132,6 +144,7 @@ public class SessionActivity extends AppCompatActivity {
         if (balanceBadge != null) {
             balanceBadge.stop();
         }
+        stopPolling();
         super.onPause();
     }
 
@@ -143,13 +156,9 @@ public class SessionActivity extends AppCompatActivity {
                 }
                 Model.Snapshot snapshot = api.snapshot(sessionId);
                 main.post(() -> {
-                    adapter.setAll(snapshot.messages);
-                    applyQuestions(snapshot.questions);
-                    cursor = snapshot.cursor;
-                    stateText.setVisibility(View.GONE);
-                    applyStatus(snapshot.session);
-                    scrollToBottom();
-                    startStream();
+                    if (!destroyed) {
+                        onSnapshot(snapshot);
+                    }
                 });
             } catch (Exception e) {
                 String message = e instanceof Api.Failure
@@ -160,108 +169,109 @@ public class SessionActivity extends AppCompatActivity {
         }, "dsh-snapshot").start();
     }
 
-    private void startStream() {
-        closeStream();
+    // ---------------- 回合制轮询 ----------------
+    // 手机只在“等电脑回答”时轮询；拿到回答就停，不保持长连接。
+
+    private static boolean isBusyStatus(String status) {
+        return "running".equals(status) || "waiting".equals(status);
+    }
+
+    private static int countAssistant(List<Model.Msg> messages) {
+        int count = 0;
+        for (Model.Msg message : messages) {
+            if ("assistant".equals(message.role)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** 每次拿到快照（首次加载 / 轮询 / 回到前台刷新）都走这里。 */
+    private void onSnapshot(Model.Snapshot snapshot) {
+        boolean stick = isNearBottom();
+        adapter.setAll(snapshot.messages);
+        currentMessages = snapshot.messages;
+        applyQuestions(snapshot.questions);
+        cursor = snapshot.cursor;
+        stateText.setVisibility(View.GONE);
+        applyStatus(snapshot.session);
+        if (stick) {
+            scrollToBottom();
+        }
+
+        boolean busy = isBusyStatus(snapshot.session.status);
+        if (waitingForAnswer) {
+            if (countAssistant(snapshot.messages) > baselineAssistant && !busy) {
+                waitingForAnswer = false;
+            } else if (!busy && System.currentTimeMillis() - waitingSince > WAIT_TIMEOUT_MS) {
+                waitingForAnswer = false;
+            }
+        }
+
+        boolean shouldPoll = waitingForAnswer || busy
+                || (snapshot.questions != null && !snapshot.questions.isEmpty());
+        if (shouldPoll) {
+            startPolling();
+        } else {
+            stopPolling();
+        }
+    }
+
+    private void startPolling() {
         if (destroyed) {
             return;
         }
-        stream = api.stream(sessionId, cursor, new Api.SseListener() {
-            @Override
-            public void onEvent(String event, JSONObject data) {
-                main.post(() -> applyEvent(event, data));
-            }
-
-            @Override
-            public void onClosed() {
-                main.post(() -> {
-                    if (destroyed) {
-                        return;
-                    }
-                    toolbar.setSubtitle("连接已断开，正在重连…");
-                    scheduleReconnect();
-                });
-            }
-
-            @Override
-            public void onError(String message) {
-                main.post(() -> {
-                    if (destroyed) {
-                        return;
-                    }
-                    toolbar.setSubtitle("连接中断：" + message);
-                    scheduleReconnect();
-                });
-            }
-        });
+        polling = true;
+        main.removeCallbacks(pollTask);
+        main.postDelayed(pollTask, POLL_MS);
     }
 
-    private void scheduleReconnect() {
-        main.removeCallbacks(reconnectTask);
-        main.postDelayed(reconnectTask, RECONNECT_MS);
+    private void stopPolling() {
+        polling = false;
+        main.removeCallbacks(pollTask);
     }
 
-    private final Runnable reconnectTask = () -> {
-        if (destroyed) {
-            return;
+    private final Runnable pollTask = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || !polling) {
+                return;
+            }
+            new Thread(() -> {
+                try {
+                    Model.Snapshot snapshot = api.snapshot(sessionId);
+                    main.post(() -> {
+                        if (!destroyed) {
+                            onSnapshot(snapshot);
+                        }
+                    });
+                } catch (Exception e) {
+                    main.post(() -> {
+                        if (destroyed || !polling) {
+                            return;
+                        }
+                        // 一次失败不急着停：等回答期间网络抖动很常见
+                        main.removeCallbacks(pollTask);
+                        main.postDelayed(pollTask, POLL_MS + 3000L);
+                    });
+                }
+            }, "dsh-poll").start();
         }
-        new Thread(() -> {
-            boolean ok = api.isConnected() || api.connect();
-            main.post(() -> {
-                if (destroyed) {
-                    return;
-                }
-                if (ok) {
-                    startStream();
-                } else {
-                    scheduleReconnect();
-                }
-            });
-        }, "dsh-reconnect").start();
     };
 
-    private void applyEvent(String event, JSONObject data) {
-        if (data == null) {
-            return;
-        }
-        switch (event) {
-            case "snapshot": {
-                Model.Snapshot snapshot = Model.Snapshot.from(data);
-                adapter.setAll(snapshot.messages);
-                cursor = snapshot.cursor;
-                applyStatus(snapshot.session);
-                scrollToBottom();
-                break;
+    private void refreshOnce() {
+        new Thread(() -> {
+            try {
+                Model.Snapshot snapshot = api.snapshot(sessionId);
+                main.post(() -> {
+                    if (!destroyed) {
+                        onSnapshot(snapshot);
+                    }
+                });
+            } catch (Exception ignored) {
+                // 读不到就保持现状；等待期间下一轮 poll 会再试
             }
-            case "append": {
-                JSONObject message = data.optJSONObject("message");
-                boolean stick = isNearBottom();
-                if (message != null) {
-                    adapter.append(Model.Msg.from(message));
-                }
-                cursor = data.optString("cursor", cursor);
-                if (stick) {
-                    scrollToBottom();
-                }
-                break;
-            }
-            case "status": {
-                JSONObject session = data.optJSONObject("session");
-                if (session != null) {
-                    applyStatus(Model.Session.from(session));
-                }
-                break;
-            }
-            case "question": {
-                if (data.optBoolean("closed", false)) {
-                    removeQuestion(data.optString("callId", ""));
-                } else {
-                    upsertQuestion(Model.Question.from(data));
-                }
-                break;
-            }
-            default:
-                break;
-        }
+        }, "dsh-refresh").start();
     }
 
     private void applyStatus(Model.Session session) {
@@ -283,6 +293,11 @@ public class SessionActivity extends AppCompatActivity {
                     pendingImages.clear();
                     renderPendingImages();
                     btnSend.setEnabled(true);
+                    // 进入了“等电脑回答”的回合：开始轮询，拿到回答会自动停
+                    baselineAssistant = countAssistant(currentMessages);
+                    waitingSince = System.currentTimeMillis();
+                    waitingForAnswer = true;
+                    startPolling();
                 });
             } catch (Exception e) {
                 String message = e instanceof Api.Failure
@@ -501,6 +516,8 @@ public class SessionActivity extends AppCompatActivity {
                 main.post(() -> {
                     removeQuestion(batch.callId);
                     Toast.makeText(this, "已提交", Toast.LENGTH_SHORT).show();
+                    // 答案已交给电脑，继续等它的下一步（回答或下一个提问）
+                    startPolling();
                 });
             } catch (Exception e) {
                 String message = e instanceof Api.Failure
@@ -515,22 +532,11 @@ public class SessionActivity extends AppCompatActivity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private void closeStream() {
-        if (stream != null) {
-            try {
-                stream.close();
-            } catch (Exception ignored) {
-                // 关闭流不需要向用户报告
-            }
-            stream = null;
-        }
-    }
-
     @Override
     protected void onDestroy() {
         destroyed = true;
+        stopPolling();
         main.removeCallbacksAndMessages(null);
-        closeStream();
         super.onDestroy();
     }
 }

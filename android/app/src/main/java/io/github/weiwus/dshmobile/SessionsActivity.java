@@ -25,7 +25,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-/** 会话列表：每隔几秒刷新一次，显示每个会话的状态与最近进展。 */
+/** 会话列表：回到界面或下拉时才刷新（回合制，不常驻轮询）。 */
 public class SessionsActivity extends AppCompatActivity {
 
     private static final long REFRESH_MS = 4000L;
@@ -57,7 +57,6 @@ public class SessionsActivity extends AppCompatActivity {
                 return;
             }
             load(false);
-            main.postDelayed(this, REFRESH_MS);
         }
     };
 
@@ -131,8 +130,8 @@ public class SessionsActivity extends AppCompatActivity {
         super.onResume();
         resumed = true;
         main.removeCallbacks(tick);
+        // 回合制：只在回到列表时拉一次（之后手动下拉刷新）
         load(true);
-        main.postDelayed(tick, REFRESH_MS);
         balanceBadge.start();
         if (!autoChecked) {
             autoChecked = true;

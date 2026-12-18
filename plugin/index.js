@@ -13,12 +13,13 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { homedir, hostname, networkInterfaces } from 'node:os'
 import { join, dirname } from 'node:path'
 import { startRelayLink } from './relay.js'
+import { startHubSync } from './hub.js'
 
 export const name = 'mobile-bridge'
 export const inject = ['sessionController']
 
 const BRIDGE_NAME = 'dsh-mobile-bridge'
-const BRIDGE_VERSION = '1.6.0'
+const BRIDGE_VERSION = '1.7.0'
 const DEFAULTS = { host: '0.0.0.0', port: 8720, maxPortProbes: 20, heartbeatMs: 15000 }
 
 /* ── 家目录与配对信息 ───────────────────────────────────────────────── */
@@ -257,8 +258,9 @@ async function listVisible(sessions) {
   const roster = await readWorkspaceRoster()
   const kept = items.filter((item) => {
     if (item?.origin === 'subagent') return false
-    // 从未使用过的空会话：桌面端也不展示，没有必要塞给手机
-    if (item?.blank === true) return false
+    // 从未使用过的空会话：桌面端也不展示，没有必要塞给手机。
+    // 例外：从手机新建的会话（还没发第一条消息），要让手机能立刻打开它
+    if (item?.blank === true && !hubCreated.has(item.sessionId)) return false
     if (roster === undefined) return true
     return roster.visible.has(item.sessionId) && !roster.archived.has(item.sessionId)
   })
@@ -393,6 +395,20 @@ const debugInfo = {
 const pendingQuestions = new Map()
 /** 正在监听 SSE 的手机：{ sessionId, write } */
 const questionStreams = new Set()
+/** 从手机新建、还空着的会话：临时允许出现在列表里 */
+const hubCreated = new Set()
+
+/** 用 callId（或该会话第一个待答提问）把答案交回给等待中的提问。 */
+function answerPending(callId, answers, sessionId) {
+  let entry
+  if (callId !== '') entry = pendingQuestions.get(callId)
+  if (!entry && sessionId) entry = [...pendingQuestions.values()].find((item) => item.sessionId === sessionId)
+  if (!entry) {
+    return { ok: false, error: '这个提问已经不在等待状态（可能已在电脑上回答，或已超时）' }
+  }
+  entry.answer({ answers })
+  return { ok: true }
+}
 
 function questionsOf(sessionId) {
   const out = []
@@ -571,9 +587,30 @@ async function startBridge(ctx, config, sessions) {
       log: (message) => ctx.logger?.info?.(message),
     })
 
+    // 如果配了中心 API（~/.dsh/mobile-bridge/hub.json），每 3 秒同步一次（回合制轮询）
+    const stopHub = startHubSync({
+      dshHome: dshHome(),
+      sessions,
+      version: BRIDGE_VERSION,
+      machineName: hostname,
+      answerPending,
+      helpers: {
+        listVisible,
+        toMessage,
+        questionsOf,
+        readBalance: () => readBalance(ctx),
+        readWorkspaceRoster,
+        markCreated: (id) => {
+          if (id) hubCreated.add(id)
+        },
+      },
+      log: (message) => ctx.logger?.info?.(message),
+    })
+
     // 同步释放：不能用 await server.close()——手机端会自动重连 SSE，
     // 新连接会让 close 永远等不到回调，进而把 HMR 事务卡死。
     return () => {
+      stopHub()
       stopRelay()
       server.closeAllConnections?.()
       server.close(() => {})

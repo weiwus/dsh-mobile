@@ -261,7 +261,7 @@ public final class Api {
     /** 探测一个地址：能通返回 reachable，否则给一句人话解释原因。 */
     private Probe probe(String endpoint) {
         Request request = new Request.Builder()
-                .url(httpBase(endpoint) + "/v1/ping")
+                .url(httpBase(endpoint) + "/api/v1/ping")
                 .header("Authorization", "Bearer " + token)
                 .build();
         try (Response response = probeClient.newCall(request).execute()) {
@@ -377,10 +377,10 @@ public final class Api {
         return item;
     }
 
-    /** 新建一个会话，返回它的 id。 */
+    /** 新建一个会话：下发指令并等电脑把新会话 id 交回来（最多约 20 秒）。 */
     public String createSession(String workspaceId) throws IOException, Failure {
         if (!isConnected() && !connect()) {
-            throw new IOException("连不上电脑：所有地址都试过了");
+            throw new IOException("连不上服务器：所有地址都试过了");
         }
         JSONObject body = new JSONObject();
         try {
@@ -396,11 +396,38 @@ public final class Api {
                 .post(RequestBody.create(body.toString(), JSON))
                 .build();
         JSONObject result = exec(request);
-        String id = result.optString("id", "");
-        if (id.isEmpty()) {
-            throw new IOException("电脑没有返回新会话的编号");
+        long commandId = result.optLong("commandId", 0L);
+        if (commandId <= 0L) {
+            String id = result.optString("id", "");
+            if (!id.isEmpty()) {
+                return id;
+            }
+            throw new IOException("服务器没有返回指令编号");
         }
-        return id;
+        long deadline = System.currentTimeMillis() + 20000L;
+        while (System.currentTimeMillis() < deadline) {
+            JSONObject status = execGet("commands/" + commandId);
+            String state = status.optString("state", "");
+            if ("done".equals(state)) {
+                JSONObject payload = status.optJSONObject("result");
+                String id = payload == null ? "" : payload.optString("sessionId", "");
+                if (id.isEmpty()) {
+                    throw new IOException("电脑没有返回新会话的编号");
+                }
+                return id;
+            }
+            if ("failed".equals(state)) {
+                String error = status.optString("error", "");
+                throw new IOException(error.isEmpty() ? "电脑没能新建会话" : "电脑没能新建会话：" + error);
+            }
+            try {
+                Thread.sleep(500L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("已取消");
+            }
+        }
+        throw new IOException("电脑还没回应（它可能没开，或者没连上服务器）");
     }
 
     public void prompt(String sessionId, String text) throws IOException, Failure {
@@ -516,7 +543,7 @@ public final class Api {
             return "";
         }
         int index = isConnected() ? activeIndex : 0;
-        return httpBase(endpoints.get(index)) + "/v1/";
+        return httpBase(endpoints.get(index)) + "/api/v1/";
     }
 
     /** 老数据里可能只存了 host:port，没有协议头。 */
@@ -569,7 +596,7 @@ public final class Api {
 
     public static String errorMessage(int status, String body) {
         if (status == 401) {
-            return "配对码不对，请在电脑上重新查看";
+            return "配对码（令牌）不对，请在服务器上重新生成";
         }
         if (status == 403) {
             return "电脑拒绝了这台手机";
