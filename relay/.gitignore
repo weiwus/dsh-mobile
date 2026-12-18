@@ -1,0 +1,5 @@
+/vendor/
+/composer.lock
+/_test_cert.pem
+/_test_key.pem
+*.pem

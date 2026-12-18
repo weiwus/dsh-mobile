@@ -22,13 +22,21 @@ const check = (label, ok, extra = '') => {
   if (!ok) failures.push(label)
 }
 
-const child = spawn(process.execPath, [
-  join(here, 'relay-server.mjs'), '--port', String(relayPort), '--key', relayKey,
-], { stdio: ['ignore', 'pipe', 'pipe'] })
+const usePhp = process.env.RELAY_IMPL === 'php'
+const useTls = process.env.RELAY_TLS === '1'
+if (useTls) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
+const tlsArgs = useTls ? ['--cert', join(here, '..', 'relay', '_test_cert.pem'), '--keyfile', join(here, '..', 'relay', '_test_key.pem')] : []
+const child = usePhp
+  ? spawn(process.env.PHP_BIN || 'php', [
+    join(here, '..', 'relay', 'bin', 'relay'), '--port', String(relayPort), '--key', relayKey, ...tlsArgs,
+  ], { stdio: ['ignore', 'pipe', 'pipe'] })
+  : spawn(process.execPath, [
+    join(here, 'relay-server.mjs'), '--port', String(relayPort), '--key', relayKey, ...tlsArgs,
+  ], { stdio: ['ignore', 'pipe', 'pipe'] })
 child.stdout.on('data', (b) => process.stdout.write('[relay] ' + b))
 child.stderr.on('data', (b) => process.stderr.write('[relay!] ' + b))
 
-const base = `http://127.0.0.1:${relayPort}`
+const base = `${useTls ? 'https' : 'http'}://127.0.0.1:${relayPort}`
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /* 等中继起来 */

@@ -1,0 +1,29 @@
+{
+  "name": "weiwus/dsh-mobile-relay",
+  "description": "DSH 随行的自建中继，作为 Laravel 包提供：php artisan dsh:relay 启动长连接中继",
+  "type": "library",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.1",
+    "react/http": "^1.10",
+    "react/socket": "^1.15",
+    "react/stream": "^1.4",
+    "illuminate/console": "^10.0 || ^11.0 || ^12.0 || ^13.0",
+    "illuminate/support": "^10.0 || ^11.0 || ^12.0 || ^13.0"
+  },
+  "autoload": {
+    "psr-4": {
+      "Weiwus\\DshRelay\\": "src/"
+    }
+  },
+  "extra": {
+    "laravel": {
+      "providers": [
+        "Weiwus\\DshRelay\\DshRelayServiceProvider"
+      ]
+    }
+  },
+  "bin": [
+    "bin/relay"
+  ]
+}

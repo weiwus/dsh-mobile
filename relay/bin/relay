@@ -1,0 +1,62 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * 独立运行的中继入口（不依赖 Laravel）：
+ *
+ *   php bin/relay --port=8787 --key=... [--cert=cert.pem --keyfile=key.pem]
+ *
+ * 在 Laravel 项目里请用：php artisan dsh:relay
+ */
+
+require __DIR__ . '/../vendor/autoload.php';
+
+use Weiwus\DshRelay\RelayServer;
+
+/**
+ * 解析 --name=value / --name value 形式的参数。
+ *
+ * @return array<string, string>
+ */
+function dsh_relay_options(array $argv): array
+{
+    $options = [];
+    $count = count($argv);
+    for ($i = 1; $i < $count; $i++) {
+        $arg = $argv[$i];
+        if (!str_starts_with($arg, '--')) {
+            continue;
+        }
+        $name = substr($arg, 2);
+        $value = '1';
+        if (str_contains($name, '=')) {
+            [$name, $value] = explode('=', $name, 2);
+        } elseif ($i + 1 < $count && !str_starts_with($argv[$i + 1], '--')) {
+            $value = $argv[++$i];
+        }
+        $options[$name] = $value;
+    }
+    return $options;
+}
+
+$options = dsh_relay_options($_SERVER['argv'] ?? []);
+
+$port = (int) ($options['port'] ?? (getenv('DSH_RELAY_PORT') ?: 8787));
+$key = (string) ($options['key'] ?? (getenv('DSH_RELAY_KEY') ?: ''));
+$cert = (string) ($options['cert'] ?? (getenv('DSH_RELAY_CERT') ?: ''));
+$keyFile = (string) ($options['keyfile'] ?? (getenv('DSH_RELAY_KEYFILE') ?: ''));
+$pollTimeout = (int) ($options['poll-timeout'] ?? 25000);
+$requestTimeout = (int) ($options['timeout'] ?? 120000);
+
+if (strlen($key) < 16) {
+    fwrite(STDERR, "缺少 --key（或环境变量 DSH_RELAY_KEY），至少 16 位\n");
+    exit(1);
+}
+if (($cert === '') !== ($keyFile === '')) {
+    fwrite(STDERR, "--cert 与 --keyfile 需要同时提供\n");
+    exit(1);
+}
+
+RelayServer::serve('0.0.0.0', $port, $cert, $keyFile, new RelayServer($key, $pollTimeout, $requestTimeout));

@@ -148,6 +148,37 @@ node relay-server.mjs --port 8787 --key "你的中继密钥" --cert cert.pem --k
 - 本地可用 `node tools/relay-selftest.mjs` 跑一遍端到端自测（不需要真服务器）。
 - 若你后来有了域名和正规证书，把 `https://域名` 填进到位即可，`verify` 可改成 `true`。
 
+### Laravel 版中继（`php artisan dsh:relay`）
+
+如果你更想用 Laravel：仓库的 `relay/` 是一个 Laravel 包，用 **ReactPHP 事件循环**跑**同一套协议**
+（手机与电脑插件都不用改）。**不要用普通 php-fpm 路由承载中继**——长轮询和 SSE 会一直占着 worker；
+这里是一个常驻的 PHP CLI 进程，用 supervisor / systemd 托管，不需要 Swoole、Octane 或 nginx 改动。
+
+```bash
+# 1) 把这个目录复制到你的 Laravel 项目：packages/dsh-mobile-relay/（去掉 vendor/）
+# 2) Laravel 根 composer.json 的 repositories 加：
+#    { "type": "path", "url": "packages/dsh-mobile-relay" }
+# 3) 安装
+composer require weiwus/dsh-mobile-relay:@dev
+```
+
+`.env`：
+
+```ini
+DSH_RELAY_PORT=8787
+DSH_RELAY_KEY=至少16位的中继密钥
+DSH_RELAY_CERT=/path/to/cert.pem
+DSH_RELAY_KEYFILE=/path/to/key.pem
+```
+
+启动：`php artisan dsh:relay`（常驻；supervisor 示例见 `relay/README.md`）。
+不装 Laravel 也能直接跑：`cd relay && composer install && php bin/relay --port=8787 --key=... --cert=cert.pem --keyfile=key.pem`。
+
+手机、电脑端的配置与上面完全相同（`relay.json` 的 `url` 填 `https://YOUR_IP:8787`，手机勾选「允许自签证书」）。
+
+> 自测：仓库根目录 `RELAY_IMPL=php node tools/relay-selftest.mjs`，
+> 加 `RELAY_TLS=1` 测试自签 TLS。
+
 ## 无论哪种方案都建议
 
 1. **加 TLS**：令牌与会话内容不要明文过公网。
