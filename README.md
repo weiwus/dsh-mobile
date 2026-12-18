@@ -91,6 +91,22 @@ netsh advfirewall firewall add rule name="DSH Mobile Bridge" dir=in action=allow
 流程是回合制：手机发问后每 2.5 秒拉一次快照，**收到回答就停止**；电脑插件每 3 秒「推快照 + 拉指令」。
 不用 SSE/WebSocket/中继，也不需要电脑可被访问。hub 项目的 README 有完整部署说明。
 
+**同一个条目可以混填直连和 hub 地址（App 1.13.0+）**：地址框每行一个，**从上到下就是优先级**——
+探测是并行的，但会等更靠前的地址确认不可用后才用后面的；令牌可以只填一行（所有地址共用），
+也可以每行一个、与地址一一对应（直连的配对码和 hub 的 mobile 令牌通常不同）：
+
+```
+地址（每行一个，从上到下为优先级）：
+192.168.1.5
+https://hub.example.com
+
+令牌（每行一个，与地址一一对应）：
+<直连配对码>
+<hub mobile 令牌>
+```
+
+App 会自动识别每个地址是 `/v1`（直连桥接 / 中继）还是 `/api/v1`（中心 API）。
+
 ## 文档
 
 - [架构与信任边界](docs/architecture.md)

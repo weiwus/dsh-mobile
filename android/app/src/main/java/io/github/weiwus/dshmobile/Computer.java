@@ -13,6 +13,8 @@ public final class Computer {
     public String name = "";
     public List<String> endpoints = new ArrayList<>();
     public String token = "";
+    /** 与 endpoints 一一对应的令牌（直连配对码 / hub mobile 令牌可能不同）；为空表示全部用 token。 */
+    public List<String> endpointTokens = new ArrayList<>();
     /** 允许自签证书（自建中继用）：仅对这台电脑生效。 */
     public boolean trustAll = false;
 
@@ -22,6 +24,17 @@ public final class Computer {
         computer.endpoints = new ArrayList<>(endpoints);
         computer.token = token == null ? "" : token.trim();
         return computer;
+    }
+
+    /** 第 index 个地址用哪个令牌；没有单独配置就用公用 token。 */
+    public String tokenFor(int index) {
+        if (index >= 0 && index < endpointTokens.size()) {
+            String value = endpointTokens.get(index);
+            if (value != null && !value.trim().isEmpty()) {
+                return value.trim();
+            }
+        }
+        return token;
     }
 
     public String displayName() {
@@ -58,6 +71,11 @@ public final class Computer {
                 array.put(endpoint);
             }
             object.put("endpoints", array);
+            JSONArray tokenArray = new JSONArray();
+            for (String value : endpointTokens) {
+                tokenArray.put(value);
+            }
+            object.put("endpointTokens", tokenArray);
         } catch (JSONException ignored) {
             // 都是普通字符串，不会发生
         }
@@ -76,6 +94,12 @@ public final class Computer {
                 if (!endpoint.isEmpty()) {
                     computer.endpoints.add(endpoint);
                 }
+            }
+        }
+        JSONArray tokenArray = object.optJSONArray("endpointTokens");
+        if (tokenArray != null) {
+            for (int i = 0; i < tokenArray.length(); i++) {
+                computer.endpointTokens.add(tokenArray.optString(i, "").trim());
             }
         }
         return computer;

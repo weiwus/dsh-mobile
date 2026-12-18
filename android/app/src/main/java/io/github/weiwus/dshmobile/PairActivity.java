@@ -14,6 +14,7 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textfield.TextInputEditText;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 /** 配对页：填电脑地址与配对码，测试通过后进入会话列表。 */
@@ -70,7 +71,18 @@ public class PairActivity extends AppCompatActivity {
                     joined.append(endpoint);
                 }
                 etHost.setText(joined.toString());
-                etToken.setText(current.token);
+                if (current.endpointTokens.size() == current.endpoints.size() && current.endpoints.size() > 1) {
+                    StringBuilder tokenLines = new StringBuilder();
+                    for (String value : current.endpointTokens) {
+                        if (tokenLines.length() > 0) {
+                            tokenLines.append('\n');
+                        }
+                        tokenLines.append(value);
+                    }
+                    etToken.setText(tokenLines.toString());
+                } else {
+                    etToken.setText(current.token);
+                }
                 cbTrustAll.setChecked(current.trustAll);
             }
         }
@@ -106,15 +118,35 @@ public class PairActivity extends AppCompatActivity {
         final String typedName = text(etName);
         String rawAddresses = text(etHost);
         String rawPort = text(etPort);
-        String token = text(etToken);
+        String rawTokens = text(etToken);
 
         final List<String> endpoints = Prefs.parse(rawAddresses, rawPort);
         if (endpoints.isEmpty()) {
-            showError("请填写电脑地址，例如 192.168.1.5；可以填多个，每行一个");
+            showError("请填写地址，例如 192.168.1.5 或 https://hub.example.com；可以填多个，每行一个");
             return;
         }
-        if (token.isEmpty()) {
-            showError("请填写配对码（电脑上桥接启动时会显示）");
+        List<String> tokenLines = new ArrayList<>();
+        for (String piece : rawTokens.split("\\r?\\n")) {
+            String value = piece.trim();
+            if (!value.isEmpty()) {
+                tokenLines.add(value);
+            }
+        }
+        if (tokenLines.isEmpty()) {
+            showError("请填写令牌（直连桥接是配对码，hub 是 mobile 令牌）");
+            return;
+        }
+        final String token;
+        final List<String> endpointTokens;
+        if (tokenLines.size() == 1) {
+            token = tokenLines.get(0);
+            endpointTokens = null;
+        } else if (tokenLines.size() == endpoints.size()) {
+            token = tokenLines.get(0);
+            endpointTokens = new ArrayList<>(tokenLines);
+        } else {
+            showError("令牌可以只填一行（所有地址共用），或者每行一个、与地址一一对应。"
+                    + "现在是 " + tokenLines.size() + " 个令牌 / " + endpoints.size() + " 个地址。");
             return;
         }
 
@@ -131,7 +163,7 @@ public class PairActivity extends AppCompatActivity {
 
         new Thread(() -> {
             // 先在内存里试，成功了才写配置——中途放弃不会影响原来的连接
-            Api api = new Api(this, endpoints, finalToken, trustAll);
+            Api api = new Api(this, endpoints, finalToken, trustAll, endpointTokens);
             boolean connected = api.connect();
             final String report = api.probeReport();
 
@@ -156,6 +188,9 @@ public class PairActivity extends AppCompatActivity {
                         ? (ping.machine.isEmpty() ? endpoints.get(0) : ping.machine)
                         : typedName;
                 Computer computer = Computer.create(name, endpoints, finalToken);
+                if (endpointTokens != null) {
+                    computer.endpointTokens = new ArrayList<>(endpointTokens);
+                }
                 computer.trustAll = trustAll;
                 Prefs store = new Prefs(this);
                 if (editingActive) {

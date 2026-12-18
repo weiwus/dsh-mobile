@@ -106,8 +106,8 @@
                 android:id="@+id/etToken"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="textNoSuggestions"
-                android:maxLines="1" />
+                android:inputType="textNoSuggestions|textMultiLine"
+                android:maxLines="4" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.checkbox.MaterialCheckBox

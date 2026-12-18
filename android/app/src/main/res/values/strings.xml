@@ -3,11 +3,11 @@
     <string name="app_name">DSH 随行</string>
 
     <string name="pair_title">连接你的电脑</string>
-    <string name="pair_subtitle">在电脑上启动 DSH 随行桥接后，填入它显示的地址与配对码。</string>
+    <string name="pair_subtitle">填直连桥接的地址与配对码，或中心 API 的地址与 mobile 令牌；可填多个地址。</string>
     <string name="hint_computer_name">电脑名称（可留空，默认用主机名）</string>
-    <string name="hint_host">电脑地址（可填多个；支持 https:// 与域名）</string>
+    <string name="hint_host">地址（每行一个，从上到下为优先级；支持 IP:端口 与 https://域名）</string>
     <string name="hint_port">端口</string>
-    <string name="hint_token">配对码</string>
+    <string name="hint_token">令牌（每行一个，与地址一一对应；共用就填一行）</string>
     <string name="action_pair">连接</string>
     <string name="action_retest">重新测试</string>
 

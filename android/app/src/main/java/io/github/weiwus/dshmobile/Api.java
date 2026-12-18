@@ -54,31 +54,51 @@ public final class Api {
 
     private final Prefs prefs;
     private final List<String> endpoints;
-    private final String token;
     private final OkHttpClient client;
     private final OkHttpClient streamClient;
     private final OkHttpClient probeClient;
+
+    /** 所有地址共用的默认令牌。 */
+    private final String token;
+    /** 与 endpoints 一一对应的令牌（可能为空）。 */
+    private final List<String> endpointTokens;
+    /** 当前选中地址实际使用的令牌：connect() 选定地址后更新。 */
+    private volatile String activeToken;
 
     /** 每个地址最近一次探测的结果，用来给用户一个能看懂的错误报告。 */
     private final java.util.Map<String, String> probeResults =
             java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>());
 
+    /** 每个地址探测出来的接口形态：hub（/api/v1，中心 API）或 bridge（/v1，直连桥接/中继）。 */
+    private final java.util.Map<String, String> modes = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** 当前选中的地址下标；-1 表示还没连上。并行探测会跨线程写，故 volatile。 */
     private volatile int activeIndex = -1;
 
     public Api(Context context) {
-        this(context, null, null, new Prefs(context).active() != null && new Prefs(context).active().trustAll);
+        this(context, null, null, new Prefs(context).active() != null && new Prefs(context).active().trustAll, null);
     }
 
     public Api(Context context, List<String> endpoints, String token) {
-        this(context, endpoints, token, false);
+        this(context, endpoints, token, false, null);
+    }
+
+    public Api(Context context, List<String> endpoints, String token, boolean trustAll) {
+        this(context, endpoints, token, trustAll, null);
     }
 
     /** 配对页用：先在内存里试一组地址和令牌，成功了才写配置。 */
-    public Api(Context context, List<String> endpoints, String token, boolean trustAll) {
+    public Api(Context context, List<String> endpoints, String token, boolean trustAll, List<String> endpointTokens) {
         this.prefs = new Prefs(context);
         this.endpoints = new ArrayList<>(endpoints != null ? endpoints : prefs.endpoints());
         this.token = token != null ? token : prefs.token();
+        List<String> incoming = endpointTokens;
+        if (incoming == null && token == null) {
+            Computer active = prefs.active();
+            incoming = active != null ? active.endpointTokens : null;
+        }
+        this.endpointTokens = incoming != null ? new ArrayList<>(incoming) : new ArrayList<>();
+        this.activeToken = this.token;
         OkHttpClient.Builder first = new OkHttpClient.Builder()
                 .connectTimeout(3, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
@@ -162,6 +182,10 @@ public final class Api {
      * 并行而不是逐个试：在外面时局域网地址要等到超时才轮到 ZeroTier，
      * 串行会让"明明能连"变成"两个都连不上"。
      */
+    /**
+     * 探测所有候选地址（每个地址同时试两种接口），按填写顺序选“最靠前的可达地址”。
+     * 前面的地址还没测完之前不会先选后面的——这就是优先级；整体仍在几秒内完成。
+     */
     public boolean connect() {
         if (endpoints.isEmpty()) {
             return false;
@@ -169,19 +193,20 @@ public final class Api {
         probeResults.clear();
         final int size = endpoints.size();
         final CountDownLatch allDone = new CountDownLatch(size);
-        final AtomicInteger winner = new AtomicInteger(-1);
+        final Object lock = new Object();
+        final boolean[] reachable = new boolean[size];
+        final boolean[] done = new boolean[size];
 
         for (int i = 0; i < size; i++) {
             final int index = i;
             Thread thread = new Thread(() -> {
                 try {
-                    if (winner.get() >= 0) {
-                        return;
-                    }
                     Probe probe = probe(endpoints.get(index));
-                    probeResults.put(endpoints.get(index), probe.detail);
-                    if (probe.reachable && winner.compareAndSet(-1, index)) {
-                        activeIndex = index;
+                    synchronized (lock) {
+                        probeResults.put(endpoints.get(index), probe.detail);
+                        reachable[index] = probe.reachable;
+                        done[index] = true;
+                        lock.notifyAll();
                     }
                 } finally {
                     allDone.countDown();
@@ -191,19 +216,59 @@ public final class Api {
             thread.start();
         }
 
-        // 有地址应答就立刻收工；全都没应答才等到全部超时
+        int chosen = -1;
         long deadline = System.currentTimeMillis() + 8000;
-        try {
-            while (winner.get() < 0 && allDone.getCount() > 0 && System.currentTimeMillis() < deadline) {
-                allDone.await(100, TimeUnit.MILLISECONDS);
+        synchronized (lock) {
+            while (true) {
+                int firstReachable = -1;
+                for (int i = 0; i < size; i++) {
+                    if (reachable[i]) {
+                        firstReachable = i;
+                        break;
+                    }
+                }
+                if (firstReachable >= 0) {
+                    boolean earlierPending = false;
+                    for (int j = 0; j < firstReachable; j++) {
+                        if (!done[j]) {
+                            earlierPending = true;
+                            break;
+                        }
+                    }
+                    if (!earlierPending) {
+                        chosen = firstReachable;
+                        break;
+                    }
+                } else if (allDone.getCount() == 0) {
+                    break;
+                }
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0) {
+                    break;
+                }
+                try {
+                    lock.wait(Math.min(remaining, 100L));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            if (chosen < 0) {
+                for (int i = 0; i < size; i++) {
+                    if (reachable[i]) {
+                        chosen = i;
+                        break;
+                    }
+                }
+            }
         }
 
-        boolean connected = winner.get() >= 0;
+        activeIndex = chosen;
+        if (chosen >= 0) {
+            activeToken = tokenFor(chosen);
+        }
+        boolean connected = chosen >= 0;
         if (!connected) {
-            activeIndex = -1;
             for (String endpoint : endpoints) {
                 probeResults.putIfAbsent(endpoint, "没有回应");
             }
@@ -258,21 +323,57 @@ public final class Api {
         return false;
     }
 
-    /** 探测一个地址：能通返回 reachable，否则给一句人话解释原因。 */
-    private Probe probe(String endpoint) {
+    /**
+     * 探测一个地址：同时试中心 API（/api/v1）和直连桥接/中继（/v1）两种接口，
+     * 哪个能通就用哪个，并把形态记下来给后续请求带对路径。
+     */
+    private Probe probe(final String endpoint) {
+        final Probe[] bridgeHolder = new Probe[1];
+        Thread bridgeThread = new Thread(() -> {
+            bridgeHolder[0] = probePath(endpoint, "/v1/ping", "bridge");
+        }, "dsh-probe-bridge");
+        bridgeThread.setDaemon(true);
+        bridgeThread.start();
+
+        Probe hub = probePath(endpoint, "/api/v1/ping", "hub");
+        try {
+            bridgeThread.join(7000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        Probe bridge = bridgeHolder[0];
+
+        if (hub.reachable) {
+            return hub;
+        }
+        if (bridge != null && bridge.reachable) {
+            return bridge;
+        }
+        // 两种都不通：报信息量更大的那个（404 说明这多半是另一种接口的地址）
+        if (bridge != null && !hub.detail.contains("HTTP 404")) {
+            return hub;
+        }
+        return bridge != null ? bridge : hub;
+    }
+
+    private Probe probePath(String endpoint, String path, String mode) {
+        String bearer = tokenFor(endpoints.indexOf(endpoint));
         Request request = new Request.Builder()
-                .url(httpBase(endpoint) + "/api/v1/ping")
-                .header("Authorization", "Bearer " + token)
+                .url(baseOf(endpoint) + path)
+                .header("Authorization", "Bearer " + bearer)
                 .build();
         try (Response response = probeClient.newCall(request).execute()) {
             if (response.isSuccessful()) {
+                modes.put(endpoint, mode);
                 return new Probe(true, "可用");
             }
             if (response.code() == 401) {
-                // 网络是通的，只是配对码不对：仍然选它，让上层的 ping 报出真实原因
+                // 网络是通的，只是配对码/令牌不对：仍然选它，让上层的 ping 报出真实原因
+                modes.put(endpoint, mode);
                 return new Probe(true, "连上了，但配对码不对（HTTP 401）");
             }
             if (response.code() == 403) {
+                modes.put(endpoint, mode);
                 return new Probe(true, "连上了，但电脑拒绝访问（HTTP 403）");
             }
             return new Probe(false, "连上了，但电脑返回 HTTP " + response.code());
@@ -355,7 +456,7 @@ public final class Api {
         }
         Request request = new Request.Builder()
                 .url(baseUrl() + "sessions/" + encode(sessionId) + "/answer")
-                .header("Authorization", "Bearer " + token)
+                .header("Authorization", "Bearer " + activeToken)
                 .post(RequestBody.create(body.toString(), JSON))
                 .build();
         exec(request);
@@ -392,7 +493,7 @@ public final class Api {
         }
         Request request = new Request.Builder()
                 .url(baseUrl() + "sessions")
-                .header("Authorization", "Bearer " + token)
+                .header("Authorization", "Bearer " + activeToken)
                 .post(RequestBody.create(body.toString(), JSON))
                 .build();
         JSONObject result = exec(request);
@@ -458,7 +559,7 @@ public final class Api {
         }
         Request request = new Request.Builder()
                 .url(baseUrl() + "sessions/" + encode(sessionId) + "/prompt")
-                .header("Authorization", "Bearer " + token)
+                .header("Authorization", "Bearer " + activeToken)
                 .post(RequestBody.create(body.toString(), JSON))
                 .build();
         exec(request);
@@ -473,7 +574,7 @@ public final class Api {
                 + "/stream?cursor=" + encode(cursor == null ? "" : cursor);
         final Request request = new Request.Builder()
                 .url(url)
-                .header("Authorization", "Bearer " + token)
+                .header("Authorization", "Bearer " + activeToken)
                 .header("Accept", "text/event-stream")
                 .header("Cache-Control", "no-cache")
                 .build();
@@ -543,7 +644,29 @@ public final class Api {
             return "";
         }
         int index = isConnected() ? activeIndex : 0;
-        return httpBase(endpoints.get(index)) + "/api/v1/";
+        String endpoint = endpoints.get(index);
+        String prefix = "hub".equals(modes.get(endpoint)) ? "/api/v1/" : "/v1/";
+        return baseOf(endpoint) + prefix;
+    }
+
+    /** 第 index 个地址该用的令牌。 */
+    private String tokenFor(int index) {
+        if (index >= 0 && index < endpointTokens.size()) {
+            String value = endpointTokens.get(index);
+            if (value != null && !value.trim().isEmpty()) {
+                return value.trim();
+            }
+        }
+        return token;
+    }
+
+    /** 去掉末尾的斜杠，拼路径时不会出现双斜杠。 */
+    private static String baseOf(String endpoint) {
+        String value = httpBase(endpoint);
+        while (value.endsWith("/")) {
+            value = value.substring(0, value.length() - 1);
+        }
+        return value;
     }
 
     /** 老数据里可能只存了 host:port，没有协议头。 */
@@ -558,7 +681,7 @@ public final class Api {
     private Request get(String path) {
         return new Request.Builder()
                 .url(baseUrl() + path)
-                .header("Authorization", "Bearer " + token)
+                .header("Authorization", "Bearer " + activeToken)
                 .header("Accept", "application/json")
                 .get()
                 .build();
