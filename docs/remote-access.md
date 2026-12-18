@@ -148,6 +148,36 @@ node relay-server.mjs --port 8787 --key "你的中继密钥" --cert cert.pem --k
 - 本地可用 `node tools/relay-selftest.mjs` 跑一遍端到端自测（不需要真服务器）。
 - 若你后来有了域名和正规证书，把 `https://域名` 填进到位即可，`verify` 可改成 `true`。
 
+> **单用户推荐 Node 版**：零依赖单文件，`node relay-server.mjs` 直接跑，不用 composer，也不用装 PHP 包。
+> 只有想把中继放进 Laravel 项目时才看下面的 Laravel 版（协议相同，手机和电脑端配置不变）。
+
+**常驻（systemd 示例）**：把 `relay-server.mjs`、证书放到 `/opt/dsh-relay/`：
+
+```ini
+# /etc/systemd/system/dsh-relay.service
+[Unit]
+Description=DSH Mobile Relay
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/dsh-relay
+ExecStart=/usr/bin/node /opt/dsh-relay/relay-server.mjs --port 8787 --key 你的中继密钥 --cert /opt/dsh-relay/cert.pem --keyfile /opt/dsh-relay/key.pem
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`systemctl enable --now dsh-relay`；或者 supervisor：
+
+```ini
+[program:dsh-relay]
+command=node /opt/dsh-relay/relay-server.mjs --port 8787 --key 你的中继密钥 --cert /opt/dsh-relay/cert.pem --keyfile /opt/dsh-relay/key.pem
+autostart=true
+autorestart=true
+```
+
 ### Laravel 版中继（`php artisan dsh:relay`）
 
 如果你更想用 Laravel：仓库的 `relay/` 是一个 Laravel 包，用 **ReactPHP 事件循环**跑**同一套协议**
