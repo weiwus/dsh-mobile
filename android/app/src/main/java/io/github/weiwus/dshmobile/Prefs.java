@@ -216,9 +216,15 @@ public final class Prefs {
         } else if (value.startsWith("http://")) {
             value = value.substring(7);
         }
+        // 保留路径前缀（例如没有伪静态时的 /index.php），只去掉末尾斜杠
+        String path = "";
         int slash = value.indexOf('/');
         if (slash >= 0) {
+            path = value.substring(slash);
             value = value.substring(0, slash);
+            while (path.endsWith("/")) {
+                path = path.substring(0, path.length() - 1);
+            }
         }
         if (value.isEmpty()) {
             return null;
@@ -244,7 +250,7 @@ public final class Prefs {
         if (port > 65535) {
             return null;
         }
-        return scheme + "://" + host + ":" + port;
+        return scheme + "://" + host + ":" + port + path;
     }
 
     /** 允许用户直接粘贴 “192.168.1.5”、“http://192.168.1.5:8720/” 这类写法。 */
