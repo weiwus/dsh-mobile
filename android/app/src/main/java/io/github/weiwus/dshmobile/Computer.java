@@ -13,6 +13,8 @@ public final class Computer {
     public String name = "";
     public List<String> endpoints = new ArrayList<>();
     public String token = "";
+    /** 允许自签证书（自建中继用）：仅对这台电脑生效。 */
+    public boolean trustAll = false;
 
     public static Computer create(String name, List<String> endpoints, String token) {
         Computer computer = new Computer();
@@ -50,6 +52,7 @@ public final class Computer {
         try {
             object.put("name", name);
             object.put("token", token);
+            object.put("trustAll", trustAll);
             JSONArray array = new JSONArray();
             for (String endpoint : endpoints) {
                 array.put(endpoint);
@@ -65,6 +68,7 @@ public final class Computer {
         Computer computer = new Computer();
         computer.name = object.optString("name", "");
         computer.token = object.optString("token", "");
+        computer.trustAll = object.optBoolean("trustAll", false);
         JSONArray array = object.optJSONArray("endpoints");
         if (array != null) {
             for (int i = 0; i < array.length(); i++) {

@@ -28,6 +28,7 @@ public class PairActivity extends AppCompatActivity {
     private TextInputEditText etToken;
     private MaterialButton btnConnect;
     private TextView tvStatus;
+    private com.google.android.material.checkbox.MaterialCheckBox cbTrustAll;
 
     private boolean editingActive;
 
@@ -53,6 +54,7 @@ public class PairActivity extends AppCompatActivity {
         etToken = findViewById(R.id.etToken);
         btnConnect = findViewById(R.id.btnConnect);
         tvStatus = findViewById(R.id.tvStatus);
+        cbTrustAll = findViewById(R.id.cbTrustAll);
         TextView tvVersion = findViewById(R.id.tvVersion);
         tvVersion.setText("DSH 随行 v" + BuildConfig.VERSION_NAME + "（build " + BuildConfig.VERSION_CODE + "）");
 
@@ -69,6 +71,7 @@ public class PairActivity extends AppCompatActivity {
                 }
                 etHost.setText(joined.toString());
                 etToken.setText(current.token);
+                cbTrustAll.setChecked(current.trustAll);
             }
         }
         etPort.setText(String.valueOf(BuildConfig.DEFAULT_PORT));
@@ -124,10 +127,11 @@ public class PairActivity extends AppCompatActivity {
                 : "正在同时探测 " + endpoints.size() + " 个地址…");
 
         final String finalToken = token;
+        final boolean trustAll = cbTrustAll.isChecked();
 
         new Thread(() -> {
             // 先在内存里试，成功了才写配置——中途放弃不会影响原来的连接
-            Api api = new Api(this, endpoints, finalToken);
+            Api api = new Api(this, endpoints, finalToken, trustAll);
             boolean connected = api.connect();
             final String report = api.probeReport();
 
@@ -152,6 +156,7 @@ public class PairActivity extends AppCompatActivity {
                         ? (ping.machine.isEmpty() ? endpoints.get(0) : ping.machine)
                         : typedName;
                 Computer computer = Computer.create(name, endpoints, finalToken);
+                computer.trustAll = trustAll;
                 Prefs store = new Prefs(this);
                 if (editingActive) {
                     store.updateActive(computer);

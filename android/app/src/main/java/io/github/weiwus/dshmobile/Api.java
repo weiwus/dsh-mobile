@@ -67,30 +67,69 @@ public final class Api {
     private volatile int activeIndex = -1;
 
     public Api(Context context) {
-        this(context, null, null);
+        this(context, null, null, new Prefs(context).active() != null && new Prefs(context).active().trustAll);
+    }
+
+    public Api(Context context, List<String> endpoints, String token) {
+        this(context, endpoints, token, false);
     }
 
     /** 配对页用：先在内存里试一组地址和令牌，成功了才写配置。 */
-    public Api(Context context, List<String> endpoints, String token) {
+    public Api(Context context, List<String> endpoints, String token, boolean trustAll) {
         this.prefs = new Prefs(context);
         this.endpoints = new ArrayList<>(endpoints != null ? endpoints : prefs.endpoints());
         this.token = token != null ? token : prefs.token();
-        this.client = new OkHttpClient.Builder()
+        OkHttpClient.Builder first = new OkHttpClient.Builder()
                 .connectTimeout(3, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
-                .writeTimeout(15, TimeUnit.SECONDS)
-                .build();
-        this.streamClient = new OkHttpClient.Builder()
+                .writeTimeout(15, TimeUnit.SECONDS);
+        OkHttpClient.Builder second = new OkHttpClient.Builder()
                 .connectTimeout(4, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
-                .retryOnConnectionFailure(true)
-                .build();
-        this.probeClient = new OkHttpClient.Builder()
+                .retryOnConnectionFailure(true);
+        OkHttpClient.Builder third = new OkHttpClient.Builder()
                 // ZeroTier/Tailscale 冷启动握手可能超过 1.5 秒，给宽一点
                 .connectTimeout(2500, TimeUnit.MILLISECONDS)
                 .readTimeout(3500, TimeUnit.MILLISECONDS)
-                .callTimeout(6, TimeUnit.SECONDS)
-                .build();
+                .callTimeout(6, TimeUnit.SECONDS);
+        if (trustAll) {
+            allowAllTls(first);
+            allowAllTls(second);
+            allowAllTls(third);
+        }
+        this.client = first.build();
+        this.streamClient = second.build();
+        this.probeClient = third.build();
+    }
+
+    /** 用户在选择自建中继时显式勾选；只影响这台电脑的请求。 */
+    private static void allowAllTls(OkHttpClient.Builder builder) {
+        try {
+            final javax.net.ssl.TrustManager[] trustAll = new javax.net.ssl.TrustManager[]{
+                    new javax.net.ssl.X509TrustManager() {
+                        @Override
+                        public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {
+                        }
+
+                        @Override
+                        public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {
+                        }
+
+                        @Override
+                        public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                            return new java.security.cert.X509Certificate[0];
+                        }
+                    },
+            };
+            javax.net.ssl.SSLContext sslContext = javax.net.ssl.SSLContext.getInstance("TLS");
+            sslContext.init(null, trustAll, new java.security.SecureRandom());
+            builder.sslSocketFactory(
+                    sslContext.getSocketFactory(),
+                    (javax.net.ssl.X509TrustManager) trustAll[0]);
+            builder.hostnameVerifier((hostname, session) -> true);
+        } catch (Exception ignored) {
+            // 平台不支持时退回默认校验
+        }
     }
 
     public Prefs prefs() {

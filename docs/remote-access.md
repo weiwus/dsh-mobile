@@ -105,6 +105,49 @@ cloudflared tunnel --url http://127.0.0.1:8720
 不用证书。手机填 `https://xxxx.trycloudflare.com` 即可（v1.7.0+ 支持）。
 临时域名每次重启都会变；固定域名需要一个 Cloudflare 账号和自有域名。
 
+## 方案四：自研中继（本仓库自带，公网 IP 即可）
+
+不想装 frp、也不想折腾域名时，用仓库里的中继：
+
+```
+手机 ──HTTPS──▶ 中继（公网服务器，tools/relay-server.mjs）
+                    ▲
+                    │ 电脑主动长轮询（出站，无需打开电脑端口）
+                 电脑上的 DSH 插件连接器
+```
+
+**1. 服务器**（Node 18+，装一份仓库的 `tools/relay-server.mjs`）：
+
+```bash
+# 生成自签证书（把 IP 换成你服务器的公网 IP）
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+  -keyout key.pem -out cert.pem -subj "/CN=YOUR_IP" \
+  -addext "subjectAltName=IP:YOUR_IP"
+
+# 启动（密钥至少 16 位，自己定一个）
+node relay-server.mjs --port 8787 --key "你的中继密钥" --cert cert.pem --keyfile key.pem
+```
+
+防火墙放行 TCP 8787。`/_relay/health` 可查看电脑是否连上（`connected` > 0）。
+
+**2. 电脑**：在 `%USERPROFILE%\.dsh\mobile-bridge\relay.json` 写入：
+
+```json
+{ "url": "https://YOUR_IP:8787", "key": "你的中继密钥", "verify": false }
+```
+
+插件每 4 秒读一次这个文件，**不用重启 DSH**；`verify: false` 表示接受自签证书。
+
+**3. 手机**：配对页地址填 `https://YOUR_IP:8787`，配对码仍用桥接的令牌（`pairing.json` 里的 `token`），
+勾选「**允许自签证书（自建中继用）**」再连接。
+
+说明：
+
+- 中继只是转发管道；鉴权仍由电脑端桥接的 Bearer 令牌完成。中继密钥只用来认"连接器"。
+- 中继不需要能连到你家电脑，是电脑**主动**连它。
+- 本地可用 `node tools/relay-selftest.mjs` 跑一遍端到端自测（不需要真服务器）。
+- 若你后来有了域名和正规证书，把 `https://域名` 填进到位即可，`verify` 可改成 `true`。
+
 ## 无论哪种方案都建议
 
 1. **加 TLS**：令牌与会话内容不要明文过公网。

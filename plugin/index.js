@@ -12,12 +12,13 @@ import { randomUUID, createHash, timingSafeEqual, randomBytes } from 'node:crypt
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { homedir, hostname, networkInterfaces } from 'node:os'
 import { join, dirname } from 'node:path'
+import { startRelayLink } from './relay.js'
 
 export const name = 'mobile-bridge'
 export const inject = ['sessionController']
 
 const BRIDGE_NAME = 'dsh-mobile-bridge'
-const BRIDGE_VERSION = '1.5.0'
+const BRIDGE_VERSION = '1.6.0'
 const DEFAULTS = { host: '0.0.0.0', port: 8720, maxPortProbes: 20, heartbeatMs: 15000 }
 
 /* ── 家目录与配对信息 ───────────────────────────────────────────────── */
@@ -545,15 +546,35 @@ async function startBridge(ctx, config, sessions) {
     }
     await writePairing(info)
 
+    // 配了中继的话，把地址也写进配对信息，方便手机端照抄
+    try {
+      const relay = JSON.parse(await readFile(join(dshHome(), 'mobile-bridge', 'relay.json'), 'utf8'))
+      if (typeof relay?.url === 'string' && relay.url.trim() !== '') {
+        await writePairing({ ...info, relayUrl: relay.url.trim() })
+      }
+    } catch {
+      /* 没有中继配置 */
+    }
+
     ctx.logger?.info?.('[mobile-bridge] listening on %s:%s', config.host, port)
     console.log(
       `[mobile-bridge] 手机配对：${info.url}\n`
       + `[mobile-bridge] 也可以手填 地址=${lan} 端口=${port} 配对码=${info.token}`,
     )
 
+    // 如果配了公网中继（~/.dsh/mobile-bridge/relay.json），主动连上去
+    const localHost = config.host === '0.0.0.0' || config.host === '::' ? '127.0.0.1' : config.host
+    const stopRelay = startRelayLink({
+      dshHome: dshHome(),
+      localHost,
+      localPort: port,
+      log: (message) => ctx.logger?.info?.(message),
+    })
+
     // 同步释放：不能用 await server.close()——手机端会自动重连 SSE，
     // 新连接会让 close 永远等不到回调，进而把 HMR 事务卡死。
     return () => {
+      stopRelay()
       server.closeAllConnections?.()
       server.close(() => {})
     }
